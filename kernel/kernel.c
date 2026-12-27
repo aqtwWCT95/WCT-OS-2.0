@@ -11,6 +11,10 @@ typedef long long i64; typedef unsigned long long size_t_k;
 #include "font8x16.h"
 static u8 cur_attr;
 static u64 fb_addr; static u32 fb_pitch, fb_w, fb_h, fb_bpp; static u8 fb_type; static int fb_cols, fb_rows;
+/* physical framebuffer mode + logical UI scaling (UI stays a comfortable size on any real monitor) */
+static u32 fb_pw, fb_ph, fb_sx, fb_sy;
+static u8 fb_rpos = 16, fb_gpos = 8, fb_bpos = 0, fb_rsz = 8, fb_gsz = 8, fb_bsz = 8;
+static int fb_direct_bgrx = 1;
 static const u32 vga_rgb[16] = { 0x000000,0xAA0000,0x00AA00,0xAA5500,0x0000AA,0xAA00AA,0x00AAAA,0xAAAAAA,
                                  0x555555,0xFF5555,0x55FF55,0xFFFF55,0x5555FF,0xFF55FF,0x55FFFF,0xFFFFFF };
 /* off-screen render target used by the window manager: when rt_buf != 0 all fb_pixel /
@@ -18,6 +22,40 @@ static const u32 vga_rgb[16] = { 0x000000,0xAA0000,0x00AA00,0xAA5500,0x0000AA,0x
 static u32 *rt_buf; static int rt_x, rt_y, rt_w, rt_h;
 static void rt_set(u32 *buf, int x, int y, int w, int h) { rt_buf = buf; rt_x = x; rt_y = y; rt_w = w; rt_h = h; }
 static void rt_clear(void) { rt_buf = 0; }
+static inline u32 fb_mapx(u32 x) { return (u32)(((u64)x * fb_sx) >> 16); }
+static inline u32 fb_mapy(u32 y) { return (u32)(((u64)y * fb_sy) >> 16); }
+static inline u32 fb_pack(u32 rgb) {
+    if (fb_direct_bgrx) return rgb;
+    u32 r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+    if (fb_rsz < 8) r >>= (8 - fb_rsz);
+    if (fb_gsz < 8) g >>= (8 - fb_gsz);
+    if (fb_bsz < 8) b >>= (8 - fb_bsz);
+    return ((r & ((1u << fb_rsz) - 1)) << fb_rpos) |
+           ((g & ((1u << fb_gsz) - 1)) << fb_gpos) |
+           ((b & ((1u << fb_bsz) - 1)) << fb_bpos);
+}
+static inline void fb_phys_fill(u32 x0, u32 y0, u32 x1, u32 y1, u32 pix) {
+    if (!fb_addr) return;
+    if (x1 > fb_pw) x1 = fb_pw;
+    if (y1 > fb_ph) y1 = fb_ph;
+    if (x0 >= x1 || y0 >= y1) return;
+    if (fb_bpp == 32) {
+        for (u32 y = y0; y < y1; y++) {
+            volatile u32 *row = (volatile u32 *)(fb_addr + (u64)y * fb_pitch);
+            for (u32 x = x0; x < x1; x++) row[x] = pix;
+        }
+    } else if (fb_bpp == 24) {
+        for (u32 y = y0; y < y1; y++) {
+            volatile u8 *p = (volatile u8 *)(fb_addr + (u64)y * fb_pitch + (u64)x0 * 3);
+            for (u32 x = x0; x < x1; x++) { p[0] = (u8)pix; p[1] = (u8)(pix >> 8); p[2] = (u8)(pix >> 16); p += 3; }
+        }
+    } else if (fb_bpp == 16) {
+        for (u32 y = y0; y < y1; y++) {
+            volatile u16 *row = (volatile u16 *)(fb_addr + (u64)y * fb_pitch);
+            for (u32 x = x0; x < x1; x++) row[x] = (u16)pix;
+        }
+    }
+}
 static void fb_pixel(int x, int y, u32 rgb) {
     if (rt_buf) {
         int lx = x - rt_x, ly = y - rt_y;
@@ -25,9 +63,29 @@ static void fb_pixel(int x, int y, u32 rgb) {
         return;
     }
     if (!fb_addr || x < 0 || y < 0 || (u32)x >= fb_w || (u32)y >= fb_h) return;
-    if (fb_bpp == 32) *(volatile u32 *)(fb_addr + (u64)y * fb_pitch + (u64)x * 4) = rgb;
-    else if (fb_bpp == 24) { volatile u8 *p = (volatile u8 *)(fb_addr + (u64)y * fb_pitch + (u64)x * 3); p[0] = (u8)rgb; p[1] = (u8)(rgb >> 8); p[2] = (u8)(rgb >> 16); }
-    else if (fb_bpp == 16) *(volatile u16 *)(fb_addr + (u64)y * fb_pitch + (u64)x * 2) = (u16)(((rgb >> 19) << 11) | (((rgb >> 10) & 0x3F) << 5) | ((rgb >> 3) & 0x1F));
+    u32 x0 = fb_mapx((u32)x), x1 = fb_mapx((u32)x + 1);
+    u32 y0 = fb_mapy((u32)y), y1 = fb_mapy((u32)y + 1);
+    if (x1 <= x0) x1 = x0 + 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    fb_phys_fill(x0, y0, x1, y1, fb_pack(rgb));
+}
+static u32 fb_getpx(int x, int y) {
+    if (!fb_addr || x < 0 || y < 0 || (u32)x >= fb_w || (u32)y >= fb_h) return 0;
+    u32 px = fb_mapx((u32)x), py = fb_mapy((u32)y);
+    if (px >= fb_pw) px = fb_pw - 1;
+    if (py >= fb_ph) py = fb_ph - 1;
+    u32 v = 0;
+    if (fb_bpp == 32) v = *(volatile u32 *)(fb_addr + (u64)py * fb_pitch + (u64)px * 4);
+    else if (fb_bpp == 24) { volatile u8 *p = (volatile u8 *)(fb_addr + (u64)py * fb_pitch + (u64)px * 3); v = (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16); }
+    else if (fb_bpp == 16) v = *(volatile u16 *)(fb_addr + (u64)py * fb_pitch + (u64)px * 2);
+    if (fb_direct_bgrx) return v & 0xFFFFFF;
+    u32 r = (v >> fb_rpos) & ((1u << fb_rsz) - 1);
+    u32 g = (v >> fb_gpos) & ((1u << fb_gsz) - 1);
+    u32 b = (v >> fb_bpos) & ((1u << fb_bsz) - 1);
+    if (fb_rsz < 8) r = (r << (8 - fb_rsz)) | (r >> (2 * fb_rsz - 8));
+    if (fb_gsz < 8) g = (g << (8 - fb_gsz)) | (g >> (2 * fb_gsz - 8));
+    if (fb_bsz < 8) b = (b << (8 - fb_bsz)) | (b >> (2 * fb_bsz - 8));
+    return ((r & 255) << 16) | ((g & 255) << 8) | (b & 255);
 }
 static void fb_fill(int x, int y, int w, int h, u32 rgb) {
     if (w <= 0 || h <= 0) return;
@@ -46,14 +104,11 @@ static void fb_fill(int x, int y, int w, int h, u32 rgb) {
     if (x + w > (int)fb_w) w = (int)fb_w - x;
     if (y + h > (int)fb_h) h = (int)fb_h - y;
     if (w <= 0 || h <= 0) return;
-    if (fb_bpp == 32) {
-        for (int j = 0; j < h; j++) {
-            volatile u32 *row = (volatile u32 *)(fb_addr + (u64)(y + j) * fb_pitch + (u64)x * 4);
-            for (int i = 0; i < w; i++) row[i] = rgb;
-        }
-        return;
-    }
-    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) fb_pixel(x + i, y + j, rgb);
+    u32 x0 = fb_mapx((u32)x), x1 = fb_mapx((u32)(x + w));
+    u32 y0 = fb_mapy((u32)y), y1 = fb_mapy((u32)(y + h));
+    if (x1 <= x0) x1 = x0 + 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    fb_phys_fill(x0, y0, x1, y1, fb_pack(rgb));
 }
 static void fb_glyph(int cx, int cy, u8 ch, u8 attr) {
     u32 fg = vga_rgb[attr & 15], bg = vga_rgb[(attr >> 4) & 15];
@@ -63,12 +118,51 @@ static void fb_glyph(int cx, int cy, u8 ch, u8 attr) {
 }
 static void fb_scroll(void) {
     if (!fb_addr) return;
-    u64 lin = 16ULL * fb_pitch, bytes = (u64)fb_pitch * fb_h;
+    u32 rows = fb_mapy(16);
+    if (rows < 1) rows = 1;
+    u64 lin = (u64)rows * fb_pitch, bytes = (u64)fb_pitch * fb_ph;
     volatile u8 *p = (volatile u8 *)fb_addr;
     for (u64 i = 0; i + lin < bytes; i++) p[i] = p[i + lin];
-    fb_fill(0, (int)fb_h - 16, (int)fb_w, 16, vga_rgb[(cur_attr >> 4) & 15]);
+    u32 bg = fb_pack(vga_rgb[(cur_attr >> 4) & 15]);
+    fb_phys_fill(0, fb_ph - rows, fb_pw, fb_ph, bg);
 }
 
+
+/* Extend the identity map with 2 MiB pages on demand (for real hardware where UEFI
+ * places the framebuffer or 64-bit PCIe MMIO BARs above the initial 4 GiB identity
+ * window, e.g. xHCI BAR at 32 GiB on q35/OVMF). */
+extern u64 pml4[];
+static u64 mm_dyn_pages[24][512] __attribute__((aligned(4096)));
+static int mm_dyn_n;
+static int mm_ensure_mapped(u64 phys, u64 size) {
+    if (!phys || !size) return 0;
+    u64 start = phys & ~0x1FFFFFULL;
+    u64 end = (phys + size + 0x1FFFFFULL) & ~0x1FFFFFULL;
+    if (end <= start) end = start + 0x200000ULL;
+    u64 *p4 = (u64 *)pml4;
+    for (u64 a = start; a < end; a += 0x200000ULL) {
+        int i0 = (int)((a >> 39) & 0x1FF);
+        int i1 = (int)((a >> 30) & 0x1FF);
+        int i2 = (int)((a >> 21) & 0x1FF);
+        if (!(p4[i0] & 1u)) {
+            if (mm_dyn_n >= 24) return 0;
+            u64 *pg = mm_dyn_pages[mm_dyn_n++];
+            for (int i = 0; i < 512; i++) pg[i] = 0;
+            p4[i0] = ((u64)pg) | 3u;
+        }
+        u64 *pdptp = (u64 *)(p4[i0] & ~0xFFFULL);
+        if (!(pdptp[i1] & 1u)) {
+            if (mm_dyn_n >= 24) return 0;
+            u64 *pg = mm_dyn_pages[mm_dyn_n++];
+            for (int i = 0; i < 512; i++) pg[i] = 0;
+            pdptp[i1] = ((u64)pg) | 3u;
+        }
+        u64 *pd = (u64 *)(pdptp[i1] & ~0xFFFULL);
+        if (!(pd[i2] & 1u)) pd[i2] = a | 0x87u;
+        __asm__ volatile("invlpg (%0)" ::"r"(a) : "memory");
+    }
+    return 1;
+}
 
 /* ---------- port I/O ---------- */
 static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
@@ -89,6 +183,7 @@ void *memcpy(void *d, const void *s, unsigned long long n) { u8 *a = d; const u8
 void *memset(void *d, int c, unsigned long long n) { u8 *p = d; while (n--) *p++ = (u8)c; return d; }
 void *memmove(void *d, const void *s, unsigned long long n) { u8 *a = d; const u8 *b = s; if (a < b) { while (n--) *a++ = *(u8 *)b++; } else { a += n; b += n; while (n--) *--a = *((u8 *)--b); } return d; }
 int memcmp(const void *a, const void *b, unsigned long long n) { const u8 *x = a, *y = b; while (n--) { if (*x != *y) return (int)*x - (int)*y; x++; y++; } return 0; }
+#include "pci.h"       /* PCI / PCIe config space, BARs, class-code scan */
 #include "proc.h"      /* user accounts, live task table (needs cur_uid for ramfs ownership) */
 #include "ramfs.h"
 #include "disk.h"      /* AHCI / legacy IDE sector IO + GPT scan for the WCTSTORE2 partition */
@@ -424,7 +519,9 @@ static void kbd_byte(u8 sc) {
         if (c) keyq_push((unsigned char)c);
     }
 }
+#include "usb.h"          /* xHCI + USB HID boot keyboard/mouse (USB input on real hardware) */
 static void input_poll(void) {
+    usb_poll();
     for (int guard = 0; guard < 512; guard++) {
         u8 st = inb(0x64);
         if (!(st & 1)) break;
@@ -509,6 +606,25 @@ static void vga_mode3(void) {
 }
 
 /* ---------- kernel entry ---------- */
+static void fb_setup_layout(void) {
+    /* Keep the UI comfortable on any real monitor: logical canvas keeps 4:3 minimums
+     * (1024x768) and grows horizontally/vertically with the real aspect ratio, then all
+     * drawing is scaled to the physical linear framebuffer. */
+    if ((u64)fb_pw * 3 >= (u64)fb_ph * 4) {
+        fb_h = 768;
+        fb_w = (u32)(((u64)fb_pw * 768 + fb_ph / 2) / fb_ph);
+        if (fb_w < 1024) fb_w = 1024;
+    } else {
+        fb_w = 1024;
+        fb_h = (u32)(((u64)fb_ph * 1024 + fb_pw / 2) / fb_pw);
+        if (fb_h < 768) fb_h = 768;
+    }
+    fb_sx = (u32)(((u64)fb_pw << 16) / fb_w);
+    fb_sy = (u32)(((u64)fb_ph << 16) / fb_h);
+    if (fb_sx < 1) fb_sx = 1;
+    if (fb_sy < 1) fb_sy = 1;
+    fb_cols = (int)(fb_w / 8); fb_rows = (int)(fb_h / 16);
+}
 static void idt_setup(void) { /* own IDT: install minimal to avoid firmware leftovers */
     static u64 idt[256] __attribute__((aligned(16)));
     static struct { u16 lim; u64 base; } __attribute__((packed)) idtr;
@@ -535,25 +651,48 @@ void kernel_main(u64 magic, u64 info) {
                     mb_mem_total_kb = 1024ULL + *(u32 *)(p + off + 12);
                 }
                 else if (type == 8) {
-                    fb_addr = *(u64 *)(p + off + 8);
-                    fb_pitch = *(u32 *)(p + off + 16);
-                    fb_w = *(u32 *)(p + off + 20);
-                    fb_h = *(u32 *)(p + off + 24);
-                    fb_bpp = *(u8 *)(p + off + 28);
-                    fb_type = *(u8 *)(p + off + 32);
-                    fb_cols = (int)(fb_w / 8); fb_rows = (int)(fb_h / 16);
-                    if (fb_w < 320 || fb_h < 200 || fb_pitch < fb_w * (fb_bpp / 8)) { fb_addr = 0; fb_cols = fb_rows = 0; }
+                    u64 addr = *(u64 *)(p + off + 8);
+                    u32 pitch = *(u32 *)(p + off + 16);
+                    u32 pw = *(u32 *)(p + off + 20), ph = *(u32 *)(p + off + 24);
+                    u8 bpp = *(u8 *)(p + off + 28), ft = *(u8 *)(p + off + 29);
+                    /* Multiboot2 framebuffer info: colour fields start at +32 (not +32 for type!) */
+                    u32 *ci = (u32 *)(p + off + 32);
+                    if (ft == 1 && (bpp == 32 || bpp == 24 || bpp == 16) && pw >= 320 && ph >= 200 &&
+                        pitch >= pw * (u32)(bpp / 8) && addr) {
+                        fb_addr = addr; fb_pitch = pitch; fb_pw = pw; fb_ph = ph; fb_bpp = bpp; fb_type = ft;
+                        fb_rpos = (u8)(ci[0] & 255); fb_rsz = (u8)(ci[1] & 255);
+                        fb_gpos = (u8)(ci[2] & 255); fb_gsz = (u8)(ci[3] & 255);
+                        fb_bpos = (u8)(ci[4] & 255); fb_bsz = (u8)(ci[5] & 255);
+                        if (!(fb_rsz >= 1 && fb_rsz <= 8 && fb_gsz >= 1 && fb_gsz <= 8 && fb_bsz >= 1 && fb_bsz <= 8 &&
+                              fb_rpos + fb_rsz <= bpp && fb_gpos + fb_gsz <= bpp && fb_bpos + fb_bsz <= bpp)) {
+                            fb_rpos = 16; fb_gpos = 8; fb_bpos = 0; fb_rsz = fb_gsz = fb_bsz = 8;
+                        }
+                        fb_direct_bgrx = (bpp == 32 && fb_rpos == 16 && fb_gpos == 8 && fb_bpos == 0 &&
+                                          fb_rsz == 8 && fb_gsz == 8 && fb_bsz == 8);
+                        fb_setup_layout();
+                    } else {
+                        fb_addr = 0; fb_cols = fb_rows = 0;
+                    }
                 }
                 off += (size + 7) & ~7U;
             }
         }
     }
-    ser_s("FB=" ); ser_h(fb_addr); ser_s(" W="); ser_h(fb_w); ser_s(" H="); ser_h(fb_h); ser_s(" BPP="); ser_h(fb_bpp); ser_s(" PITCH="); ser_h(fb_pitch); ser_s("\\n");
+    if (fb_addr) mm_ensure_mapped(fb_addr, (u64)fb_pitch * fb_ph);
+    ser_s("FB=" ); ser_h(fb_addr); ser_s(" PHYS="); ser_h(fb_pw); ser_s("x"); ser_h(fb_ph);
+    ser_s(" LOGIC="); ser_h(fb_w); ser_s("x"); ser_h(fb_h);
+    ser_s(" BPP="); ser_h(fb_bpp); ser_s(" PITCH="); ser_h(fb_pitch);
+    ser_s(" RGBPOS="); ser_h(fb_rpos); ser_s(","); ser_h(fb_gpos); ser_s(","); ser_h(fb_bpos); ser_s("\\n");
     if (!fb_addr) vga_mode3();
     idt_setup();
     kbd_init();
     mouse_init();
     ms_enabled = 0;
+    pc_log_devices();
+    {
+        int uh = usb_init();
+        if (uh > 0) ser_s("USB: HID ready\\n");
+    }
     set_theme(cur_theme);
     proc_init();
     ramfs_init();
@@ -561,6 +700,7 @@ void kernel_main(u64 magic, u64 info) {
     ui_wp = 0; desk_sel = 0;
     log_add("WCT OS 2.0 - Kernel 1.0 (native Multiboot2)");
     store_boot_load();          /* restore files / accounts / theme / icon layout from disk if present */
+    ser_s("STORE: mounted="); ser_h(store_mounted ? 1u : 0u); ser_s("\\n");
     net_init();
     if (net_kind == NIC_NONE) log_add("network: no supported wired NIC found (e1000 / RTL8139 / RTL8168-8111)");
     else if (net_ip) log_add("network: link up, DHCP lease acquired");

@@ -10,12 +10,10 @@ static inline u16 dk_inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) 
 static inline void dk_outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" ::"a"(v), "Nd"(p)); }
 
 static u32 dk_pci_read32(u8 bus, u8 dev, u8 fn, u16 off) {
-    dk_outl(0xCF8, 0x80000000u | ((u32)bus << 16) | ((u32)dev << 11) | ((u32)fn << 8) | (off & 0xFC));
-    return dk_inl(0xCFC);
+    return pc_rd(bus, dev, fn, off);
 }
 static void dk_pci_write32(u8 bus, u8 dev, u8 fn, u16 off, u32 val) {
-    dk_outl(0xCF8, 0x80000000u | ((u32)bus << 16) | ((u32)dev << 11) | ((u32)fn << 8) | (off & 0xFC));
-    dk_outl(0xCFC, val);
+    pc_wr(bus, dev, fn, off, val);
 }
 
 /* ---- AHCI ---- */
@@ -163,17 +161,23 @@ static int dk_ata_xfer(int idx, int write, u64 lba, u32 count, void *buf) {
 }
 
 /* ---- unified device list ---- */
-typedef struct { int kind; int idx; } DkDev;   /* kind 1 = AHCI port, 2 = legacy ATA */
+typedef struct { int kind; int idx; } DkDev;   /* kind 1 = AHCI port, 2 = legacy ATA, 3 = xHCI USB mass storage */
 static DkDev dk_devs[12];
 static int dk_dev_n;
 static DkDev dk_store_dev;
 static u64 dk_store_lba;        /* first sector of the WCTSTORE data area (magic sector + 1) */
 static int dk_store_ok;
+/* USB mass-storage hooks are installed by usb.h once xHCI storage is enumerated */
+static int (*dk_usb_init_dev)(int idx);
+static int (*dk_usb_rw)(int idx, int write, u64 lba, u32 cnt, void *buf);
 
 static int dk_read(DkDev d, u64 lba, u32 cnt, void *buf) {
     while (cnt) {
         u32 n = cnt > 128 ? 128 : cnt;
-        int ok = d.kind == 1 ? dk_ahci_xfer(d.idx, 0, lba, n, buf) : dk_ata_xfer(d.idx, 0, lba, n, buf);
+        int ok;
+        if (d.kind == 1) ok = dk_ahci_xfer(d.idx, 0, lba, n, buf);
+        else if (d.kind == 3) ok = dk_usb_rw ? dk_usb_rw(d.idx, 0, lba, n, buf) : 0;
+        else ok = dk_ata_xfer(d.idx, 0, lba, n, buf);
         if (!ok) return 0;
         lba += n; buf = (u8 *)buf + n * 512; cnt -= n;
     }
@@ -182,7 +186,10 @@ static int dk_read(DkDev d, u64 lba, u32 cnt, void *buf) {
 static int dk_write(DkDev d, u64 lba, u32 cnt, const void *buf) {
     while (cnt) {
         u32 n = cnt > 128 ? 128 : cnt;
-        int ok = d.kind == 1 ? dk_ahci_xfer(d.idx, 1, lba, n, (void *)buf) : dk_ata_xfer(d.idx, 1, lba, n, (void *)buf);
+        int ok;
+        if (d.kind == 1) ok = dk_ahci_xfer(d.idx, 1, lba, n, (void *)buf);
+        else if (d.kind == 3) ok = dk_usb_rw ? dk_usb_rw(d.idx, 1, lba, n, (void *)buf) : 0;
+        else ok = dk_ata_xfer(d.idx, 1, lba, n, (void *)buf);
         if (!ok) return 0;
         lba += n; buf = (const u8 *)buf + n * 512; cnt -= n;
     }
@@ -231,26 +238,30 @@ static int dk_find_store(void) {
 static void dk_init(void) {
     dk_dev_n = 0;
     for (int i = 0; i < DK_AHCI_PORTS; i++) dk_port_used[i] = 0;
-    /* find AHCI controller (class 01 subclass 06) on PCI */
-    u64 abar = 0;
-    for (int bus = 0; bus < 8 && !abar; bus++)
-        for (int dev = 0; dev < 32 && !abar; dev++)
-            for (int fn = 0; fn < 8 && !abar; fn++) {
-                u32 id = dk_pci_read32((u8)bus, (u8)dev, (u8)fn, 0x00);
-                if (id == 0xFFFFFFFFu) { if (fn == 0) break; continue; }
-                u32 cls = dk_pci_read32((u8)bus, (u8)dev, (u8)fn, 0x08);
+    /* AHCI controllers (PCI/PCIe class 01 subclass 06): scan all 256 buses, support 64-bit BAR */
+    for (int bus = 0; bus < 256 && !dk_port_used[0] && dk_dev_n == 0; bus++) {
+        for (int dev = 0; dev < 32; dev++) {
+            for (int fn = 0; fn < 8; fn++) {
+                u32 id = pc_rd((u8)bus, (u8)dev, (u8)fn, 0x00);
+                if ((id & 0xFFFFu) == 0xFFFFu) { if (fn == 0) break; continue; }
+                u32 cls = pc_class((u8)bus, (u8)dev, (u8)fn);
                 if ((cls >> 24) == 0x01 && ((cls >> 16) & 0xFF) == 0x06) {
-                    u32 cmd = dk_pci_read32((u8)bus, (u8)dev, (u8)fn, 0x04);
-                    dk_pci_write32((u8)bus, (u8)dev, (u8)fn, 0x04, cmd | 0x6);
-                    u32 bar = dk_pci_read32((u8)bus, (u8)dev, (u8)fn, 0x24) & ~0xFu;
-                    if (bar) abar = bar;
+                    pc_enable((u8)bus, (u8)dev, (u8)fn);
+                    u64 abar = pc_bar_mem((u8)bus, (u8)dev, (u8)fn, 0x24);
+                    if (abar) {
+                        int n = dk_ahci_init(abar);
+                        ser_s("AHCI: abar="); ser_h(abar); ser_s(" ports="); ser_h((u64)(n > 0 ? n : 0)); ser_s("\\n");
+                        if (n > 0) {
+                            for (int p = 0; p < DK_AHCI_PORTS; p++)
+                                if (dk_port_used[p] && dk_dev_n < 12) { dk_devs[dk_dev_n].kind = 1; dk_devs[dk_dev_n].idx = p; dk_dev_n++; }
+                            break;
+                        }
+                    }
                 }
+                if (fn == 0 && ((pc_rd((u8)bus, (u8)dev, 0, 0x0C) >> 16) & 0x80) == 0) break;
             }
-    if (abar) {
-        int n = dk_ahci_init(abar);
-        for (int p = 0; p < DK_AHCI_PORTS; p++)
-            if (dk_port_used[p] && dk_dev_n < 12) { dk_devs[dk_dev_n].kind = 1; dk_devs[dk_dev_n].idx = p; dk_dev_n++; }
-        (void)n;
+            if (dk_port_used[0] || dk_dev_n > 0) break;
+        }
     }
     /* legacy IDE ports */
     for (int i = 0; i < 4; i++) {
@@ -258,6 +269,14 @@ static void dk_init(void) {
         if (dk_ata_identify(i)) {
             dk_ata_ok[i] = 1;
             if (dk_dev_n < 12) { dk_devs[dk_dev_n].kind = 2; dk_devs[dk_dev_n].idx = i; dk_dev_n++; }
+        }
+    }
+    /* USB mass storage behind xHCI (e.g. the USB stick WCT OS was booted from) */
+    if (dk_usb_init_dev) {
+        for (int u = 0; u < 4; u++) {
+            if (dk_usb_init_dev(u)) {
+                if (dk_dev_n < 12) { dk_devs[dk_dev_n].kind = 3; dk_devs[dk_dev_n].idx = u; dk_dev_n++; }
+            }
         }
     }
     dk_find_store();

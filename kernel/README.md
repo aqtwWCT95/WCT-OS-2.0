@@ -5,14 +5,16 @@
 ## 源码结构（kernel/）
 | 文件 | 职责 |
 |---|---|
-| `boot.S` | Multiboot2 头（1024x768x32）+ 32→64 位长模式引导 + 自建页表/GDT + SYSCALL 入口与 `lx_enter`/退出跳板 + 协程切换 `wct_ctx_switch`（Windows x64 ABI，保存 rbp/rbx/rdi/rsi/r12-r15） |
-| `kernel.c` | 内核核心：帧缓冲像素/矩形绘制、离屏渲染目标 `rt_set/rt_clear`（窗口画布重定向）、VGA 文本回退、11 套控制台主题与字符属性（第 11 套为「怀旧主题」，`THEME_XP`，切换时自动配对怀旧蓝天壁纸）、原生控制台反色块光标与闪烁（`con_cursor_*`）、CMOS RTC、PS/2 键盘、PS/2 鼠标、事件轮询（`input_poll`/`ui_get_event`，`wm_active` 时让出协程）、UTF-8 控制台输出、`kprintf`、Multiboot2 解析、`kernel_main`（`store_boot_load()` 挂载持久分区 → 未设密码时以 `user` 直接进桌面，设了密码才显示登录界面；之后 多窗口桌面 ↔ 全屏原生终端 ↔ 注销回登录） |
+| `boot.S` | Multiboot2 头（1024x768x32，GRUB 可回退 800x600 等模式并保留帧缓冲）+ 32→64 位长模式引导 + 自建页表/GDT + SYSCALL 入口与 `lx_enter`/退出跳板 + 协程切换 `wct_ctx_switch`（Windows x64 ABI，保存 rbp/rbx/rdi/rsi/r12-r15） |
+| `kernel.c` | 内核核心：帧缓冲层支持 32/24/16bpp、任意 RGB 位域、物理分辨率自适应缩放（逻辑画布 ≥1024x768 并保持物理宽高比，`fb_pixel/fb_fill/fb_scroll/fb_getpx`）、`mm_ensure_mapped` 动态恒等映射（支持 >4GB 的 PCIe/USB BAR）；离屏渲染目标 `rt_set/rt_clear`、VGA 文本回退、11 套控制台主题、原生控制台光标闪烁、CMOS RTC、PS/2 键鼠 + USB HID 输入轮询（`input_poll`/`ui_get_event`）、UTF-8 控制台输出、`kprintf`、Multiboot2 解析与帧缓冲参数日志、`kernel_main`（`store_boot_load()` 挂载持久分区 → 未设密码 `user` 直进桌面；之后 多窗口桌面 ↔ 原生终端 ↔ 注销回登录） |
+| `pci.h` | PCI/PCIe 驱动基础：CF8/CFC 配置空间读写、`pc_enable`（MEM+BUSMASTER）、`pc_bar_mem`（兼容 32/64 位 BAR）、全总线（0..255）class 扫描与设备日志（AHCI/IDE、xHCI、网卡等） |
+| `usb.h` | USB 驱动：xHCI 控制器（PCI class 0C/03/30 扫描、LEGSUP BIOS/OS 握手、64 个 scratchpad、命令/事件环、任意端口数、FSE/HS/LS 设备枚举）+ USB HID boot 键盘/鼠标（复合设备多接口、PS/2 set1 映射）+ USB Bulk-Only 大容量存储（SCSI INQUIRY/READ CAPACITY/READ(10)/WRITE(10)，512 字节扇区，供 U 盘启动时挂载 `WCTSTORE` 持久分区）；中断不可用时全部轮询 |
 | `proc.h` | 用户态与真实任务表：`cur_uid`、`sudo_depth`、可改账户 `user_name/user_pass`（默认 `user` / 空密码，root 密码 root）、`uname_of()`、`uname_valid()`；`Task tasks[16]`，`proc_init/app_start/app_end/set/find/find_name/kill_name/cleanup_apps/count` |
-| `disk.h` | 磁盘驱动：AHCI（PCI 扫描 class 01/06 → ABAR，SATA 端口 0..7，命令表/PRDT，READ/WRITE DMA EXT）+ 旧 IDE PIO 备用；`dk_read/dk_write` 按 128 扇区分块；GPT 扫描找到首扇区带 `WCTSTORE2` magic 的分区 → `dk_store_dev/dk_store_lba/dk_store_ok` |
+| `disk.h` | 磁盘驱动：AHCI（PCI/PCIe 全总线扫描 class 01/06 → 32/64 位 ABAR，SATA 端口 0..31，命令表/PRDT，READ/WRITE DMA EXT）+ 旧 IDE PIO 备用 + USB 大容量存储（经 `usb.h` 的 Bulk-Only Transport 注册为最多 4 个设备）；`dk_read/dk_write` 按 128 扇区分块；GPT 扫描找到首扇区带 `WCTSTORE2` magic 的分区 → `dk_store_dev/dk_store_lba/dk_store_ok` |
 | `store.h` | 持久化快照 `StoreImg`（magic/ver/ramfs_n/RamFile[16]/user_name/user_pass/cur_theme/ui_wp/图标布局[48]/csum，约 17.8 KB，40 扇区对齐暂存缓冲）；由 `desktop.h` 的 `store_boot_load/store_poll/store_sync` 读写 |
 | `gfx.h` | 真彩图形库：混色、圆角/渐变矩形、圆、直线、UTF-8 文本（`g_text`/`g_len`）、放大文字；包含 `zhfont.h` |
 | `zhfont.h` | 16x16 点阵中文字库：完整 GB2312（6763 汉字 + 符号）共 7447 字形 |
-| `mouse.h` | PS/2 鼠标：3 字节数据包、12x19 箭头指针精灵（可移动到屏幕最外圈像素，贴边窗口边框也可抓取）、关闭命中区、**窗口拖动区寄存器**（`ui_drag_set/hit/reset`）与窗口坐标/尺寸 `win_x/win_y/win_w/win_h/ui_win_w/ui_win_h` |
+| `mouse.h` | 指针与鼠标输入：PS/2 3 字节数据包 + xHCI HID 鼠标共用 `mouse_report()`、12x19 箭头指针精灵（可移动到屏幕最外圈像素，贴边窗口边框也可抓取）、关闭命中区、**窗口拖动区寄存器**（`ui_drag_set/hit/reset`）与窗口坐标/尺寸 `win_x/win_y/win_w/win_h/ui_win_w/ui_win_h` |
 | `gterm.h` | 窗口内终端仿真器（字符网格 128x40 + 光标 + 滚动 + 闪烁/抑制绘制 `gt_blink`/`gt_suppress` + **`gt_resize()` 窗口缩放时按新行列重排并保留已有内容**） |
 | `ramfs.h` | **层级内存文件系统**：0 号索引为根目录 `/`，`RamFile{name,data[1024],size,is_dir,parent,uid}`，16 项；支持相对/绝对路径、`mkdir/touch/write/rm/cp`、owner 权限（仅 root 或属主可改删；`home`、`docs`、`readme.txt` 属 root → 只读，演示 `sudo`） |
 | `palette.h` | 11 套真彩 UI 调色板（与内核主题一一对应；含 XP Luna 配色的怀旧主题：蓝 `#0054E3`、米色客户区、绿色开始色）与 `ui_is_xp()` 判定 |
@@ -36,7 +38,7 @@
 
 ## 桌面操作
 - **开机与账户**：默认普通账户 `user`（uid 1000）**未设密码，开机不拦截、直接进桌面**；管理员 `root` 密码 `root`。在 设置 应用或终端 `passwd <新密码>` 设了密码后，下次开机（或注销/锁屏）才出现图形登录界面；顶部/提示符始终显示 `wct-os@用户名`。未检测到 `WCTSTORE` 分区时退回纯内存模式，照常可用但不保存。
-- **持久化存储**：GPT 尾部 `WCTSTORE` 分区保存 `StoreImg` 快照（ramfs 文件/目录、用户名/密码、主题、壁纸、桌面图标位置），带 CRC 校验；每秒 tick、右键菜单操作后、终端每条命令后、设置修改后自动写回，注销/关机/重启前强制 `store_sync()`；重启后文件、账户、主题、图标位置全部保留（QEMU 用 `if=ide` 即 AHCI，实测通过）。
+- **持久化存储**：GPT 尾部 `WCTSTORE` 分区保存 `StoreImg` 快照（ramfs 文件/目录、用户名/密码、主题、壁纸、桌面图标位置），带 CRC 校验；每秒 tick、右键菜单操作后、终端每条命令后、设置修改后自动写回，注销/关机/重启前强制 `store_sync()`；重启后文件、账户、主题、图标位置全部保留（QEMU 实测：q35 的 AHCI/SATA 盘，以及仅用 xHCI U 盘存储启动时的 USB BOT 路径均可挂载并写回）。
 - **悬浮 Dock**：底部居中玻璃质感圆角条，只显示图标不显示文字；默认固定 终端/文件/设置/帮助，右键桌面应用或文件可固定到任务栏/取消固定（存入 WCTSTORE，重启保留）；右键 Dock 图标可取消固定/关闭应用；运行中图标右下角红点，全部窗口隐藏时改为图标下方红线；红色电源按钮独立悬浮在 Dock 正下方，点击先保存再关机；开始菜单已移除。
 - **鼠标**：移动指针；**双击桌面图标打开应用/文件夹/文件**（单击只选中）；**长按图标约 0.42 秒进入拖动**——2px 单色极简幽灵框跟随鼠标，松手后图标停在新位置；**右键菜单**为紧凑面板：桌面右键（新建文件夹/新建文件/刷新桌面/切换主题/切换壁纸/打开终端/系统设置/显示桌面/帮助）、用户文件夹/文件图标右键（打开/重命名/删除/刷新桌面，**系统应用图标没有改名和删除**，只有打开/刷新桌面）、窗口标题区右键（最小化/关闭窗口/关闭其他窗口/显示桌面）；**按住窗口标题栏拖动**同样为 2px 幽灵框；**拖动窗口四边或四角可自由缩放**（2px 幽灵框预览，松手后所有应用按新尺寸重排，终端/`mpy`/nano 会保留现有内容并重算行列；屏幕最外圈像素也能点到，贴边窗口的边框同样可抓）；**最大化/还原**可点标题栏绿色圆点（怀旧主题为红色 X 左侧蓝色方块）、双击标题栏或右键菜单“最大化/还原窗口”，最大化时可用绿色圆点/双击还原，直接拖边会退出最大化并恢复自由尺寸；关闭可点左上红色圆点、右上角 `×` 或按 `Esc`（终端红点/右上提示均可，等输入时拖动也不会留下旧边框或残影）
 - **多窗口**：最多同时 6 个窗口（终端单实例，再次打开会置顶），每个窗口通过悬浮 Dock 的应用图标切换/最小化/还原（同应用多开时再次点击 Dock 图标恢复或隐藏其窗口），窗口各自保留状态与进程表条目，关闭窗口会清理对应任务
@@ -76,7 +78,8 @@ beep sleep rand ping ifconfig dhcp mpy linux native lxrun reboot poweroff
 ## 已知问题 / 未完成
 - **Windows 软件兼容层**：内核内尚未实现 PE 加载；`.wct` 脚本窗口 API 由 `run`/`pkg`/`api` 对应。
 - `lxrun`（运行静态 Linux ELF，如 busybox）在进程收尾阶段仍会崩溃，Linux 兼容层未完全修好。
-- **持久化存储的支持范围**：`disk.h` 只有 AHCI（SATA）和旧 IDE PIO 两种控制器驱动，无 xHCI/USB 存储驱动、无 NVMe 驱动。镜像尾部自带 `WCTSTORE` 分区，用 SATA/IDE 磁盘或 QEMU `if=ide`（q35 AHCI）启动时能识别并持久保存；若实体机仅通过 U 盘且固件只暴露 xHCI，内核找不到该分区时会退回内存 ramfs（系统照常可使用，只是掉电不保存）。其余 1 MiB 存储分区之外的分区不可见，文件仍为 ramfs 语义（最多 16 项、单文件 1 KB）。
+- **持久化存储的支持范围**：`disk.h` 支持 AHCI（SATA，含 64 位 ABAR）、旧 IDE PIO 和 xHCI USB 大容量存储（Bulk-Only Transport，512 字节扇区 U 盘，最多 4 个），无 NVMe 驱动，不支持 USB Hub 下的子设备。镜像尾部自带 `WCTSTORE` 分区；从 SATA 盘或 U 盘本身启动都能识别并持久保存，只有所有存储驱动均未找到分区时才退回纯内存。其余 1 MiB 存储分区之外的分区不可见，文件仍为 ramfs 语义（最多 16 项、单文件 1 KB）。
+- **输入/显示兼容性**：键鼠支持 xHCI 根端口上的 USB HID boot 键盘/鼠标（含复合接收器）与 PS/2 8042 回退；不支持 EHCI/UHCI 老控制器与 USB Hub 级联。显示支持 32/24/16bpp GOP 帧缓冲并按物理分辨率与宽高比自动缩放。VRAM/MMIO 位于 4GB 以上时通过动态 2MiB 页映射访问。
 - 窗口为**协同式**多窗口（最多 6 个，终端单实例，支持拖动、四边/四角自由缩放与最大化/还原，无重叠透明），协程在 ring0 内切换，并非 CPU ring3 抢占式调度；用户态为账户+权限+真实任务表。
 - 账户名/密码/主题/壁纸/图标位置随 `StoreImg` 快照持久化（写盘成功后重启保留）；只有找不到 `WCTSTORE` 分区时才退回纯内存，重启恢复默认（user/无密码、root/root、rainbow 主题、星空壁纸、标准网格）。
 - 桌面图标重命名仅限用户自己的文件夹/文件（root 属主的 home、docs、readme.txt 等只读项不显示重命名，只能以 root 登录操作）；输入对话框只支持 ASCII 键盘输入（QEMU/实体键盘），中文文件名请用终端或使用默认中文名创建。

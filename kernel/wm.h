@@ -100,9 +100,7 @@ static int wm_resume(int slot, int ev);
 static void wm_repaint_all(void);
 
 static void wm_putpx(int x, int y, u32 c) {
-    if (x < 0 || y < 0 || (u32)x >= fb_w || (u32)y >= fb_h) return;
-    if (fb_bpp == 32) *(volatile u32 *)(fb_addr + (u64)y * fb_pitch + (u64)x * 4) = c;
-    else fb_pixel(x, y, c);
+    fb_pixel(x, y, c);
 }
 static void wm_blit(Win *w) {
     if (!w->buf) return;
@@ -115,12 +113,7 @@ static void wm_blit(Win *w) {
         int i0 = 0, i1 = bw;
         if (ox < 0) i0 = -ox;
         if (ox + bw > (int)fb_w) i1 = (int)fb_w - ox;
-        if (fb_bpp == 32) {
-            volatile u32 *row = (volatile u32 *)(fb_addr + (u64)sy * fb_pitch);
-            for (int i = i0; i < i1; i++) { u32 c = src[i]; if (c != WM_KEY) row[ox + i] = c; }
-        } else {
-            for (int i = i0; i < i1; i++) { u32 c = src[i]; if (c != WM_KEY) wm_putpx(ox + i, sy, c); }
-        }
+        for (int i = i0; i < i1; i++) { u32 c = src[i]; if (c != WM_KEY) fb_pixel(ox + i, sy, c); }
     }
 }
 static void wm_save_ctx(Win *w) {

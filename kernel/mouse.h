@@ -23,11 +23,7 @@ static const u16 ms_arrow[MS_H] = {
 };
 
 static u32 ms_getpx(int x, int y) {
-    if (!fb_addr || x < 0 || y < 0 || (u32)x >= fb_w || (u32)y >= fb_h) return 0;
-    if (fb_bpp == 32) return *(volatile u32 *)(fb_addr + (u64)y * fb_pitch + (u64)x * 4) & 0xFFFFFF;
-    if (fb_bpp == 24) { volatile u8 *p = (volatile u8 *)(fb_addr + (u64)y * fb_pitch + (u64)x * 3); return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16); }
-    if (fb_bpp == 16) { u16 v = *(volatile u16 *)(fb_addr + (u64)y * fb_pitch + (u64)x * 2); return g_rgb(((v >> 11) & 31) * 255 / 31, ((v >> 5) & 63) * 255 / 63, (v & 31) * 255 / 31); }
-    return 0;
+    return fb_getpx(x, y);
 }
 static void ms_cursor_paint(int x, int y) {
     if (!fb_addr) return;
@@ -72,6 +68,18 @@ static void mouse_move_to(int nx, int ny) {
     ms_x = nx; ms_y = ny;
     if (was) mouse_show();
 }
+static void mouse_report(int nb, int dx, int dy) {
+    /* shared by PS/2 and USB HID boot mouse: dx right +, dy down + */
+    static int guard = 0;
+    if (guard) return;
+    guard = 1;
+    ms_prev_btn = ms_btn;
+    ms_btn = nb;
+    if (dx || dy) mouse_move_to(ms_x + dx, ms_y + dy);
+    int pressed = nb & ~ms_prev_btn;
+    if (pressed) { ms_click_x = ms_x; ms_click_y = ms_y; ms_click_btn = pressed; }
+    guard = 0;
+}
 static void mouse_byte(u8 b) {
     if (ms_pkt_n == 0 && !(b & 0x08)) return;          /* sync: bit3 must be 1 */
     ms_pkt[ms_pkt_n++] = b;
@@ -82,12 +90,7 @@ static void mouse_byte(u8 b) {
     int dy = (int)(signed char)ms_pkt[2];
     if (flags & 0x40) dx -= 256; /* X overflow */
     if (flags & 0x80) dy -= 256;
-    int nb = flags & 7;
-    ms_prev_btn = ms_btn;
-    ms_btn = nb;
-    if (dx || dy) mouse_move_to(ms_x + dx, ms_y - dy);  /* PS/2 dy positive = up */
-    int pressed = nb & ~ms_prev_btn;
-    if (pressed) { ms_click_x = ms_x; ms_click_y = ms_y; ms_click_btn = pressed; }
+    mouse_report(flags & 7, dx, -dy);  /* PS/2 dy positive = up, invert to screen-down */
 }
 static void mouse_init(void) {
     /* enable aux (mouse) port and its IRQ/clock bits in controller command byte */

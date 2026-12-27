@@ -19,13 +19,16 @@ def launch():
     if os.path.exists(ser): os.remove(ser)
     args = [QEMU, "-name", "WCT-Kernel", "-machine", "q35", "-m", "512", "-smp", "1",
             "-drive", "if=pflash,format=raw,readonly=on,file=C:/QEMU/QEMU/share/edk2-x86_64-code.fd",
-            "-drive", "if=pflash,format=raw,file=test/OVMF_VARS.fd",
-            "-drive", "file=test/wctk.img,format=raw,if=ide",
-            "-nic", os.environ.get("WCT_NIC", "user,model=e1000"),
+            "-drive", "if=pflash,format=raw,file=test/OVMF_VARS.fd"]
+    if not os.environ.get("WCT_NO_IDE"):
+        args += ["-drive", "file=test/wctk.img,format=raw,if=ide"]
+    args += ["-nic", os.environ.get("WCT_NIC", "user,model=e1000"),
             "-display", "none", "-vga", "std", "-serial", "file:test/ser.txt",
             "-monitor", "tcp:127.0.0.1:%d,server,nowait" % HMP_PORT,
             "-qmp", "tcp:127.0.0.1:%d,server,nowait" % QMP_PORT,
             "-boot", "order=c", "-no-reboot"]
+    if os.environ.get("WCT_QEMU_EXTRA"):
+        args += os.environ["WCT_QEMU_EXTRA"].split()
     if os.environ.get("WCT_QEMU_DBG"):
         args += ["-d", os.environ["WCT_QEMU_DBG"], "-D", os.path.join(ROOT, "test", "qemu_dbg.log")]
     subprocess.Popen(args, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

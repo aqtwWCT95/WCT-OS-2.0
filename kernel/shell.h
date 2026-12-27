@@ -21,6 +21,7 @@ static int mode_request;           /* 0 none, 1 -> graphical desktop, 2 -> nativ
 static int cwd = 0;                /* current ramfs directory (0 = root) */
 static void term_widget_redraw(void);   /* defined in terminal_gui.h (relayout after window drag) */
 static void run_command(int n);
+#include "nano.h"                 /* nano-like full-screen terminal editor (edit / nano) */
 
 /* ---------- logo ---------- */
 static const char *logo[] = {
@@ -122,7 +123,8 @@ static const CmdDesc cmd_table[] = {
     { "cp",       "<src> <dst>",      "copy a ramfs file" },
     { "rm",       "<file>",           "remove a ramfs file or dir" },
     { "mkdir",    "<dir>",            "create a ramfs directory" },
-    { "edit",     "[file]",           "open the GUI editor on a ramfs file" },
+    { "edit",     "[file]",           "nano-style terminal editor (^S save, ^O save-as, ^X exit, ^G help)" },
+    { "nano",     "[file]",           "alias of edit (terminal text editor)" },
     { "run",      "<script>",         "run a ramfs file as a shell script" },
     { "theme",    "[name]",           "list or switch theme (11 themes, e.g. theme 怀旧主题)" },
     { "ping",     "<a.b.c.d>",         "ICMP ping an IPv4 address (e.g. ping 10.0.2.2)" },
@@ -743,18 +745,22 @@ static void run_command(int n) {
         k_memcpy(ramfs[di].data, ramfs[si].data, (u64)n); ramfs[di].size = n; ramfs[di].data[n] = 0; ramfs[di].is_dir = 0;
         kprintf("copied %s -> %s (%d bytes)\r\n", tok[1], ramfs[di].name, n);
     }
-    else if (!strcmp_k(c, "edit")) {
+    else if (!strcmp_k(c, "edit") || !strcmp_k(c, "nano")) {
         int fi;
         if (nt > 1) {
             fi = ramfs_resolve(cwd, tok[1]);
             if (fi < 0) {
                 int par; char base[RAMFS_NAME];
-                if (!ramfs_split(cwd, tok[1], &par, base, sizeof(base))) { kputs("edit: invalid path\r\n"); return; }
+                if (!ramfs_split(cwd, tok[1], &par, base, sizeof(base))) { kprintf("%s: %s: invalid path or parent dir missing\r\n", c, tok[1]); return; }
                 fi = ramfs_create_child(par, base, cur_uid);
             }
-        } else fi = ramfs_create_child(cwd, "note.txt", cur_uid);
-        if (fi < 0) { kputs("edit: ramfs full or is a directory\r\n"); return; }
-        pending_edit_fi = fi; shell_leave = 1;
+        } else {
+            fi = ramfs_child(cwd, "note.txt");
+            if (fi < 0) fi = ramfs_create_child(cwd, "note.txt", cur_uid);
+        }
+        if (fi < 0) { kprintf("%s: ramfs full\r\n", c); return; }
+        if (ramfs[fi].is_dir) { kprintf("%s: %s: is a directory\r\n", c, tok[1]); return; }
+        if (nano_run(fi) == -2) shell_leave = 1;
     }
     else if (!strcmp_k(c, "run")) {
         if (nt < 2) { kputs("usage: run <script>\r\n"); return; }

@@ -6,7 +6,7 @@
 >
 > **MicroPython 用法**：终端输入 `mpy` 进入 REPL（Ctrl+D 退出、Ctrl+C 中断）；`mpy hello.py` 运行根目录自带示例脚本（含中文输出与斐波那契）；`mpy -c "print(1+2)"` 直接执行代码。MicroPython v1.23.0 源码随仓库放在 `third_party/micropython/`（MIT，许可证保留），`build-kernel.ps1` 会自动用 Git Bash + MinGW 编译并链接进内核，无需额外安装。
 >
-> 当前 2.0 已包含：**内嵌 MicroPython v1.23.0 运行时**（直接链接进原生内核，`mpy` 进入 REPL、`mpy hello.py` 运行 ramfs 中的 Python 脚本、`mpy -c "print(1+2)"` 直接执行代码；支持中文输出、列表/字典/推导式、Ctrl+C 中断、Ctrl+D 退出，GUI 终端与原生终端都能用；源码在 `third_party/micropython/`（MIT），移植层在 `kernel/mp/`）、**开机默认账户 `user` 未设密码直接进桌面**（不拦开机；设置密码或注销/锁屏后才出现图形登录界面，root 密码 root，设置 App 可改用户名和密码）、**持久化存储**（GPT 尾部 `WCTSTORE` 分区 + AHCI/IDE 驱动，文件/文件夹/用户名/密码/主题/壁纸/桌面图标位置自动写盘、重启保留，带 CRC 校验）、**桌面底部悬浮 Dock**（图标化无文字，可把桌面应用/文件右键固定到 Dock 并随 WCTSTORE 掉电保留，点击打开/切换/最小化；**红点=应用正在使用，红线=已隐藏**；开始菜单已移除，红色**关机按钮**独立悬浮在 Dock 正下方）、**多窗口并行**（协同式协程最多 6 窗，终端单实例）、32 位真彩多主题桌面（11 套主题，含 Windows XP 风格的 **怀旧主题**：蓝色渐变标题栏、绿色开始按钮、米色窗口、红色关闭按钮，配套专属「怀旧蓝天」绿色山坡壁纸 / 4 种壁纸 / 9 个应用）、Ubuntu 风格 GUI 终端、**60 条命令** + Tab 补全/历史 + **淡蓝色行内命令建议（→/End 接受）+ 光标闪烁**（GUI 与原生终端都有）、**PS/2 鼠标指针与点击操作**、**完整中文界面与 GB2312 16x16 点阵显示**（UTF-8）、**桌面图标双击打开 / 长按幽灵框拖动改位置 / 紧凑右键菜单**（桌面新建文件夹/文件，用户图标可重命名/删除，系统应用图标不含改名删除；窗口标题区可最小化/关闭）、**幽灵框拖动窗口（2px 极简边框）**、**用户态与真实进程表**（`user`/root、`sudo su` 提权、提示符 `wct-os@user:~$` → `wct-os@root:~#`、`ps`/`users`/`passwd`/`rename`/`lock`/`logout`）、**层级 ramfs（目录/属主/权限）与桌面实时显示新建文件夹/文件**、全屏原生文本终端（`native` 进入 / `desk` 返回）。界面署名统一显示为 **aqtwWCT95 个人开发者**。源码已按模块拆分：`kernel/` 下 `proc.h`/`ramfs.h`/`disk.h`/`store.h`/`gfx.h`/`gterm.h`/`mouse.h`/`zhfont.h`/`palette.h`/`wallpaper.h`/`icons.h`/`widgets.h`/`terminal_gui.h`/`apps.h`/`settings.h`/`auth.h`/`wm.h`/`shell.h`/`desktop.h`/`lxabi.h`，以及内嵌 MicroPython 移植层 `kernel/mp/`（`mpconfigport.h`/`mphalport.h`/`qstrdefsport.h`/`Makefile`/`mp_port.inc`）。中文字库由 `tools/zhfont_extend.py` 维护，QEMU 键鼠自动化测试脚本在 `tools/mousetest.py`、`tools/uitest.py`。
+> 当前 2.0 已包含：**内嵌 MicroPython v1.23.0 运行时**（直接链接进原生内核，`mpy` 进入 REPL、`mpy hello.py` 运行 ramfs 中的 Python 脚本、`mpy -c "print(1+2)"` 直接执行代码；支持中文输出、列表/字典/推导式、Ctrl+C 中断、Ctrl+D 退出，GUI 终端与原生终端都能用；源码在 `third_party/micropython/`（MIT），移植层在 `kernel/mp/`）、**开机默认账户 `user` 未设密码直接进桌面**（不拦开机；设置密码或注销/锁屏后才出现图形登录界面，root 密码 root，设置 App 可改用户名和密码）、**持久化存储**（GPT 尾部 `WCTSTORE` 分区 + AHCI/IDE 驱动，文件/文件夹/用户名/密码/主题/壁纸/桌面图标位置自动写盘、重启保留，带 CRC 校验）、**桌面底部悬浮 Dock**（图标化无文字，可把桌面应用/文件右键固定到 Dock 并随 WCTSTORE 掉电保留，点击打开/切换/最小化；**红点=应用正在使用，红线=已隐藏**；开始菜单已移除，红色**关机按钮**独立悬浮在 Dock 正下方）、**多窗口并行**（协同式协程最多 6 窗，终端单实例）、32 位真彩多主题桌面（11 套主题，含 Windows XP 风格的 **怀旧主题**：蓝色渐变标题栏、绿色开始按钮、米色窗口、红色关闭按钮，配套专属「怀旧蓝天」绿色山坡壁纸 / 4 种壁纸 / 9 个应用）、Ubuntu 风格 GUI 终端、**61 条命令** + Tab 补全/历史 + **淡蓝色行内命令建议（→/End 接受）+ 光标闪烁**（GUI 与原生终端都有）、**类 nano 全屏终端编辑器**（`edit`/`nano` 命令：`^S` 保存、`^O` 另存、`^X` 退出、`^G` 帮助、`^K`/`^U` 剪切粘贴、`^W` 搜索，GUI 与原生终端通用）、**PS/2 鼠标指针与点击操作**、**完整中文界面与 GB2312 16x16 点阵显示**（UTF-8）、**桌面图标双击打开 / 长按幽灵框拖动改位置 / 紧凑右键菜单**（桌面新建文件夹/文件，用户图标可重命名/删除，系统应用图标不含改名删除；窗口标题区可最小化/关闭）、**幽灵框拖动窗口（2px 极简边框）**、**用户态与真实进程表**（`user`/root、`sudo su` 提权、提示符 `wct-os@user:~$` → `wct-os@root:~#`、`ps`/`users`/`passwd`/`rename`/`lock`/`logout`）、**层级 ramfs（目录/属主/权限）与桌面实时显示新建文件夹/文件**、全屏原生文本终端（`native` 进入 / `desk` 返回）。界面署名统一显示为 **aqtwWCT95 个人开发者**。源码已按模块拆分：`kernel/` 下 `proc.h`/`ramfs.h`/`disk.h`/`store.h`/`gfx.h`/`gterm.h`/`mouse.h`/`zhfont.h`/`palette.h`/`wallpaper.h`/`icons.h`/`widgets.h`/`terminal_gui.h`/`apps.h`/`settings.h`/`auth.h`/`wm.h`/`shell.h`/`nano.h`/`desktop.h`/`lxabi.h`，以及内嵌 MicroPython 移植层 `kernel/mp/`（`mpconfigport.h`/`mphalport.h`/`qstrdefsport.h`/`Makefile`/`mp_port.inc`）。中文字库由 `tools/zhfont_extend.py` 维护，QEMU 键鼠自动化测试脚本在 `tools/mousetest.py`、`tools/uitest.py`。
 
 ---
 # WCT-OS LTS 1.0
@@ -344,33 +344,28 @@ pwd
 
 输入命令或路径时，右侧蓝色文字是自动联想结果；按 **Tab** 接受补全，命令名、文件名和目录名都支持。
 
-### 终端编辑器
+### 终端编辑器（nano 风格）
 
 ```text
-new note.txt      # 直接创建一个空文件
-edit note.txt     # 文件不存在时自动创建
+edit note.txt     # 文件不存在时自动创建，然后进入全屏终端编辑器
+nano note.txt     # 同 edit（别名）
 ```
 
-`edit` 打开不存在的文件会立即创建空文件，然后进入编辑器。
-
-编辑器内命令：
-
-```text
-a TEXT        追加一行
-m             多行输入：Enter 换行，空行结束
-i N TEXT      在第 N 行前插入
-r N TEXT      替换第 N 行
-d N           删除第 N 行
-l             显示内容
-w             保存
-wq            保存并退出
-q             保存并退出（兼容习惯）
+`edit` 已从旧的图形编辑器改为 **WCT nano 2.0**：全屏终端界面，在 GUI 终端和 `native` 原生终端里都能用；屏幕顶部显示文件名与状态，底部有状态栏和快捷键提示。编辑区支持方向键 / Home / End / Del / Backspace / Enter / Tab，UTF-8 中文文件可正常显示，超长行自动横向滚动，多行自动纵向滚动。
 
 快捷键：
-Ctrl+S        保存
-Ctrl+Q        强制退出，不保存
-Ctrl+X        保存并退出
+
+```text
+Ctrl+S / F2   保存当前文件（立即写入 ramfs，并同步到 WCTSTORE 持久分区）
+Ctrl+O        另存为：底部提示输入目标路径，Enter 确认，Esc 取消
+Ctrl+X        退出：有未保存修改时提示 Y 保存并退出 / N 丢弃修改 / C 取消
+Ctrl+G / F1   显示/关闭内置帮助
+Ctrl+K        剪切当前行    Ctrl+U  粘贴已剪切的行
+Ctrl+W        向后搜索文本（循环查找，再按一次 ^W 继续下一个匹配）
+Ctrl+C        取消当前提示 / 显示当前行列位置
 ```
+
+只读文件（`root` 属主，如 `readme.txt`）可打开查看，状态栏标记 `[只读]`，修改会被拒绝并提示用 `sudo`；桌面上的图形「编辑器」应用仍保留，可从桌面图标打开。
 
 ### .wct 脚本
 

@@ -584,10 +584,10 @@ static void run_command(int n) {
     else if (!strcmp_k(c, "ver") || !strcmp_k(c, "about")) {
         kputs_theme("WCT OS 2.0 - Kernel 1.0 (native multiboot2 kernel)\r\n", 3);
         kputs("  arch    : x86-64, long mode, own GDT/IDT, 4GiB paging\r\n");
-        kputs("  video   : 1024x768x32 fb desktop + console, 11 themes (incl. 怀旧主题/XP)\r\n");
-        kputs("  input   : PS/2 keyboard + mouse (pointer, click, drag)\r\n");
-        kputs("  gui     : desktop icons + ramfs files, windows, 8 apps, taskbar\r\n");
-        kputs("  user    : userland (default user uid 1000, root uid 0), sudo, real task table\r\n");
+        kputs("  video   : 1024x768 / 1920x1080x32 fb desktop + console, 11 themes (incl. 怀旧主题/XP)\r\n");
+        kputs("  input   : PS/2 + USB xHCI keyboard/mouse (pointer, click, drag, resize)\r\n");
+        kputs("  gui     : desktop icons + ramfs files, windows, 12 apps (incl. 游戏/画图), floating dock\r\n");
+        kputs("  user    : multi-user avatars, login/register, uid 1000+idx, root uid 0, sudo, real task table\r\n");
         if (store_mounted) kputs("  storage : WCTSTORE partition mounted - files/accounts/theme saved to disk\r\n");
         else kputs("  storage : no WCTSTORE partition - RAM only\r\n");
         kputs("  lcs     : native Linux x86-64 ABI (ELF64 loader + syscalls)\r\n");
@@ -620,25 +620,29 @@ static void run_command(int n) {
     else if (!strcmp_k(c, "whoami")) { kprintf("%s\r\n", uname_of(cur_uid)); }
     else if (!strcmp_k(c, "id")) {
         if (cur_uid == 0) kputs("uid=0(root) gid=0(root) groups=0(root)\r\n");
-        else kprintf("uid=1000(%s) gid=1000(%s) groups=1000(%s)\r\n", user_name, user_name, user_name);
+        else { const char *un = uname_of(cur_uid); kprintf("uid=%d(%s) gid=%d(%s) groups=%d(%s)\r\n", cur_uid, un, cur_uid, un, cur_uid, un); }
     }
     else if (!strcmp_k(c, "users")) {
-        kputs("  root    uid=0    系统管理员\r\n");
-        kprintf("  %-7s uid=1000 普通用户%s\r\n", user_name, cur_uid == 1000 ? "（当前用户）" : "");
+        kputs("  root    uid=0     系统管理员 / 管理员\r\n");
+        for (int ui = 0; ui < user_n; ui++)
+            kprintf("  %-7s uid=%-5d 普通用户%s%s\r\n", accounts[ui].name, uid_of_user(ui),
+                    accounts[ui].pass[0] ? "" : "（无密码）", cur_uid == uid_of_user(ui) ? " （当前用户）" : "");
     }
     else if (!strcmp_k(c, "passwd")) {
         if (nt < 2) { kputs("usage: passwd <new-password>   (也可在 设置 应用中修改)\r\n"); return; }
         int l = strlen_k(tok[1]);
         if (l < 1 || l > 20) { kputs("passwd: 密码长度需为 1-20 个字符\r\n"); return; }
-        str_copy(user_pass, tok[1], (int)sizeof(user_pass));
-        kprintf("用户 %s 的密码已更新（%s）\r\n", user_name, store_mounted ? "已写入磁盘 WCTSTORE 分区" : "保存在内存中");
+        str_copy(cur_user_pass, tok[1], (int)sizeof(cur_user_pass));
+        kprintf("用户 %s 的密码已更新（%s）\r\n", cur_user_name, store_mounted ? "已写入磁盘 WCTSTORE 分区" : "保存在内存中");
     }
     else if (!strcmp_k(c, "rename")) {
-        if (nt < 2) { kputs("usage: rename <new-name>   (2-16 位字母/数字/_/-，也可在 设置 应用中修改)\r\n"); return; }
-        if (!uname_valid(tok[1])) { kputs("rename: 名称无效：需 2-16 位字母/数字/_/-，且不能为 root\r\n"); return; }
-        if (!strcmp_k(tok[1], user_name)) { kprintf("已经是 %s\r\n", user_name); return; }
-        str_copy(user_name, tok[1], (int)sizeof(user_name));
-        kprintf("用户名已修改为 %s（提示符、桌面、登录界面立即生效）\r\n", user_name);
+        if (nt < 2) { kputs("usage: rename <new-name>   (2-20 位字母/数字/_/-，也可在 设置 应用中修改)\r\n"); return; }
+        if (!uname_valid(tok[1])) { kputs("rename: 名称无效：需 2-20 位字母/数字/_/-，且不能为 root\r\n"); return; }
+        if (accounts_find(tok[1], active_user) >= 0) { kprintf("rename: 用户名 %s 已存在\r\n", tok[1]); return; }
+        if (!strcmp_k(tok[1], cur_user_name)) { kprintf("已经是 %s\r\n", cur_user_name); return; }
+        str_copy(cur_user_name, tok[1], (int)sizeof(cur_user_name));
+        store_dirty = 1;
+        kprintf("用户名已修改为 %s（提示符、桌面、登录界面立即生效）\r\n", cur_user_name);
     }
     else if (!strcmp_k(c, "lock") || !strcmp_k(c, "logout")) {
         kputs("正在返回登录界面...\r\n");
@@ -653,7 +657,7 @@ static void run_command(int n) {
         if (root_shell) {
             if (cur_uid == 0) { kputs("sudo: already root\r\n"); return; }
             cur_uid = 0; sudo_depth = 1;
-            kprintf("[sudo] 已提权: 当前用户 root (uid=0)，输入 exit 返回 %s\r\n", uname_of(1000));
+            kprintf("[sudo] 已提权: 当前用户 root (uid=0)，输入 exit 返回 %s\r\n", uname_of(uid_of_user(active_user)));
         } else {
             char sub[200]; int sl = 0;
             for (int i = 1; i < nt && sl < 190; i++) {
@@ -674,10 +678,15 @@ static void run_command(int n) {
         if (nt < 2 || !strcmp_k(tok[1], "root")) {
             if (cur_uid == 0) kputs("already root\r\n");
             else kputs("su: root 需要密码，请使用: sudo su\r\n");
-        } else if (!strcmp_k(tok[1], user_name)) {
-            if (cur_uid == 0) { cur_uid = 1000; sudo_depth = 0; kprintf("已切换回 %s\r\n", user_name); }
-            else kprintf("already %s\r\n", user_name);
-        } else kprintf("su: unknown user %s (users: root, %s)\r\n", tok[1], user_name);
+        } else {
+            int ti = accounts_find(tok[1], -1);
+            if (ti < 0) kprintf("su: unknown user %s (try: users)\r\n", tok[1]);
+            else if (cur_uid != 0) kputs("su: 切换用户需要 root 权限，请先 sudo su\r\n");
+            else {
+                active_user = ti; cur_uid = uid_of_user(ti); sudo_depth = 0;
+                kprintf("已切换到 %s (uid=%d)\r\n", accounts[ti].name, cur_uid);
+            }
+        }
     }
     else if (!strcmp_k(c, "cat")) {
         if (nt < 2) { kputs("usage: cat <file>\r\n"); return; }
@@ -993,7 +1002,7 @@ static void run_terminal(void) {
     kputs_a(" - 原生文本终端 (Native Terminal), Kernel 1.0, Multiboot2 x86-64\r\n", mkattr(t->dim, cur_theme));
     kprintf("  boot: %s  mem: %u KiB  module: %s\r\n", mb_bootloader, (unsigned)mb_mem_total_kb,
             (lx_mod_start && lx_mod_size) ? "busybox" : "none");
-    kprintf("  用户: %s (uid 1000)，sudo su 提权为 root，exit 返回；desk / gui 返回图形桌面\r\n", uname_of(1000));
+    kprintf("  用户: %s (uid %d)，sudo su 提权为 root，exit 返回；desk / gui 返回图形桌面\r\n", uname_of(cur_uid), cur_uid);
     kputs_a("  Tab 补全命令/路径，上下键历史，→ 接受淡蓝色命令建议，Ctrl+L 清屏，mkdir/touch/write 新建后桌面可见\r\n", mkattr(t->dim, cur_theme));
     kputs_a("  Python: mpy 进入内嵌 MicroPython REPL，mpy hello.py 运行脚本，mpy -c \"print(1+2)\" 直接执行代码\r\n", mkattr(t->dim, cur_theme));
     kputs("\r\n");
@@ -1001,10 +1010,11 @@ static void run_terminal(void) {
         make_prompt();
         int rr = read_line();
         if (rr == -2) continue;
-        int is_exit = !strcmp_k(input_buf, "exit") || !strcmp_k(input_buf, "logout");
+        int is_exit = !strcmp_k(input_buf, "exit");
+        int is_logout = !strcmp_k(input_buf, "logout");
         if (is_exit && cur_uid == 0 && sudo_depth) {
-            cur_uid = 1000; sudo_depth = 0;
-            kprintf("已退出 root，返回 %s\r\n", uname_of(1000));
+            cur_uid = uid_of_user(active_user); sudo_depth = 0;
+            kprintf("已退出 root，返回 %s\r\n", uname_of(cur_uid));
             continue;
         }
         hist_push(input_buf);
@@ -1012,10 +1022,10 @@ static void run_terminal(void) {
         shell_leave = 0;
         if (!is_exit) run_command(0);
         store_poll();                       /* save files / accounts right after each command */
-        if (is_exit || shell_leave) {
+        if (is_exit || is_logout || shell_leave) {
             store_sync();
             if (mode_request == 0 && fb_addr) mode_request = 1;
-            if (mode_request == 1) { cur_uid = 1000; sudo_depth = 0; }   /* back to desktop -> drop to normal user */
+            if (mode_request == 1) { if (cur_uid == 0) cur_uid = uid_of_user(active_user); sudo_depth = 0; }   /* back to desktop */
             shell_leave = 0;
             proc_set(sh, "空闲");
             return;

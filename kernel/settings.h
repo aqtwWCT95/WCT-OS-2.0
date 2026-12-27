@@ -53,11 +53,16 @@ static void app_settings(void) {
             int y = by;
             g_text(bx, y, "账户与安全", p->accent);
             g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 30;
-            g_text(bx, y, "当前用户", p->dim); g_text(bx + 110, y, user_name, p->text);
-            g_text(bx + 240, y, "uid=1000 普通用户", p->dim);
-            g_text(bx + 430, y, "root  uid=0 系统管理员", p->dim); y += 28;
-            st_button(p, 0, "修改用户名", bx, y, 180, 36, focus == 0);
-            st_button(p, 1, "修改密码", bx + 200, y, 180, 36, focus == 1);
+            g_circle(bx + 26, y + 16, 25, mixc(p->accent, p->panel, 120));
+            draw_avatar(accounts[active_user].avatar, bx + 26, y + 16, 21);
+            g_text(bx + 64, y + 8, "当前用户", p->dim); g_text(bx + 136, y + 8, cur_user_name, p->text);
+            g_text(bx + 252, y + 8, "uid=", p->dim);
+            { char nb[12]; itoa_k(cur_uid, nb); g_text(bx + 252 + 32, y + 8, nb, p->text);
+              g_text(bx + 252 + 32 + g_len(nb) * 8 + 8, y + 8, cur_uid == 0 ? "管理员 (root)" : "普通用户", p->dim); }
+            y += 46;
+            st_button(p, 0, "修改用户名", bx, y, 176, 36, focus == 0);
+            st_button(p, 1, "修改密码", bx + 190, y, 176, 36, focus == 1);
+            st_button(p, 8, "更换头像", bx + 380, y, 176, 36, focus == 8);
             y += 48;
             if (msg[0]) { g_text(bx, y, msg, msg_ok ? p->ok : p->warn); y += 22; }
             y += 10;
@@ -84,7 +89,7 @@ static void app_settings(void) {
             int y = by + 4;
             g_text(bx, y, "修改用户名", p->accent);
             g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 34;
-            g_text(bx, y, "新用户名（2-16 位字母/数字/_/-，不能为 root）", p->text); y += 26;
+            g_text(bx, y, "新用户名（2-20 位字母/数字/_/-，不能为 root，不能与其它账户重名）", p->text); y += 26;
             st_field(p, f1, n1, 0, bx, y, 420, 40, 1, "输入新的用户名..."); y += 56;
             if (msg[0]) { g_text(bx, y, msg, msg_ok ? p->ok : p->warn); y += 24; }
             st_button(p, 8, "保存", bx, y + 8, 160, 36, 1);
@@ -93,10 +98,10 @@ static void app_settings(void) {
             ui_hint(bx, wy + wh - 32, "输入 Backspace  Enter 保存  Esc 取消");
         } else {
             int y = by + 4;
-            g_text(bx, y, "修改密码（普通用户 ", p->text); g_text(bx + 184, y, user_name, p->accent2); g_text(bx + 184 + g_len(user_name) * 8, y, "）", p->text);
+            g_text(bx, y, "修改密码（普通用户 ", p->text); g_text(bx + 184, y, cur_user_name, p->accent2); g_text(bx + 184 + g_len(cur_user_name) * 8, y, "）", p->text);
             g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 34;
             g_text(bx, y, "当前密码", p->dim);
-            st_field(p, f1, n1, 1, bx + 110, y - 8, 380, 36, fld == 0, user_pass[0] ? "输入当前密码" : "尚未设置密码，留空即可"); y += 50;
+            st_field(p, f1, n1, 1, bx + 110, y - 8, 380, 36, fld == 0, cur_user_pass[0] ? "输入当前密码" : "尚未设置密码，留空即可"); y += 50;
             g_text(bx, y, "新密码", p->dim);
             st_field(p, f2, n2, 1, bx + 110, y - 8, 380, 36, fld == 1, "输入新密码 (1-20 位)"); y += 50;
             g_text(bx, y, "确认新密码", p->dim);
@@ -123,12 +128,12 @@ static void app_settings(void) {
                 }
                 continue;
             }
-            for (int i = 0; i < 8; i++) if (st_hit(i, mx, my)) { focus = i; act = i; break; }
+            for (int i = 0; i < 9; i++) if (st_hit(i, mx, my)) { focus = i; act = i; break; }
             if (act < 0) continue;
         } else if (mode == 0) {
             if (c == 27) { done = 1; continue; }
-            if (c == K_UP || c == K_LEFT) { focus = (focus + 7) % 8; continue; }
-            if (c == K_DOWN || c == K_RIGHT) { focus = (focus + 1) % 8; continue; }
+            if (c == K_UP || c == K_LEFT) { focus = (focus + 8) % 9; continue; }
+            if (c == K_DOWN || c == K_RIGHT) { focus = (focus + 1) % 9; continue; }
             if (c == '\n' || c == '\r' || c == ' ') { act = focus; }
             else continue;
         } else if (mode == 1) {
@@ -156,8 +161,19 @@ static void app_settings(void) {
             else continue;
         }
         if (act < 0 || act > 9) continue;
-        if (act == 0) { mode = 1; n1 = 0; f1[0] = 0; msg[0] = 0; msg_ok = 0; }
-        else if (act == 1) { mode = 2; fld = 0; n1 = n2 = n3 = 0; f1[0] = f2[0] = f3[0] = 0; msg[0] = 0; msg_ok = 0; }
+        if (mode == 0 && act == 8) {
+            accounts[active_user].avatar = (accounts[active_user].avatar + 1) % AVATAR_PRESETS;
+            store_dirty = 1;
+            msg_ok = 1; str_copy(msg, "头像已更换（登录界面与桌面同步生效）", sizeof(msg));
+        }
+        else if (act == 0) {
+            if (cur_uid == 0) { msg_ok = 0; str_copy(msg, "当前为 root，请先退出 root 再修改普通账户", sizeof(msg)); }
+            else { mode = 1; n1 = 0; f1[0] = 0; msg[0] = 0; msg_ok = 0; }
+        }
+        else if (act == 1) {
+            if (cur_uid == 0) { msg_ok = 0; str_copy(msg, "root 密码固定为 root；请切回普通用户修改密码", sizeof(msg)); }
+            else { mode = 2; fld = 0; n1 = n2 = n3 = 0; f1[0] = f2[0] = f3[0] = 0; msg[0] = 0; msg_ok = 0; }
+        }
         else if (act == 2) { set_theme((cur_theme + N_THEMES - 1) % N_THEMES); }
         else if (act == 3) { set_theme((cur_theme + 1) % N_THEMES); }
         else if (act == 4) { wp_cycle(-1); }
@@ -166,19 +182,22 @@ static void app_settings(void) {
         else if (act == 9) { mode = 0; msg[0] = 0; }
         else if (act == 8) {
             if (mode == 1) {
-                if (!uname_valid(f1)) { msg_ok = 0; str_copy(msg, "名称无效：需 2-16 位字母/数字/_/-，且不能为 root", sizeof(msg)); }
-                else if (!strcmp_k(f1, user_name)) { msg_ok = 0; str_copy(msg, "新用户名与当前用户名相同", sizeof(msg)); }
+                if (!uname_valid(f1)) { msg_ok = 0; str_copy(msg, "名称无效：需 2-20 位字母/数字/_/-，且不能为 root", sizeof(msg)); }
+                else if (accounts_find(f1, active_user) >= 0) { msg_ok = 0; str_copy(msg, "该用户名已存在，请换一个", sizeof(msg)); }
+                else if (!strcmp_k(f1, cur_user_name)) { msg_ok = 0; str_copy(msg, "新用户名与当前用户名相同", sizeof(msg)); }
                 else {
-                    str_copy(user_name, f1, (int)sizeof(user_name));
+                    str_copy(cur_user_name, f1, (int)sizeof(cur_user_name));
+                    store_dirty = 1;
                     msg_ok = 1; str_copy(msg, store_mounted ? "用户名已修改并写入磁盘" : "用户名已修改（仅本次有效）", sizeof(msg));
                     mode = 0;
                 }
             } else {
-                if (strcmp_k(f1, user_pass) != 0) { msg_ok = 0; str_copy(msg, "当前密码不正确", sizeof(msg)); }
+                if (strcmp_k(f1, cur_user_pass) != 0) { msg_ok = 0; str_copy(msg, "当前密码不正确", sizeof(msg)); }
                 else if (n2 < 1) { msg_ok = 0; str_copy(msg, "新密码不能为空", sizeof(msg)); }
                 else if (strcmp_k(f2, f3) != 0) { msg_ok = 0; str_copy(msg, "两次输入的新密码不一致", sizeof(msg)); }
                 else {
-                    str_copy(user_pass, f2, (int)sizeof(user_pass));
+                    str_copy(cur_user_pass, f2, (int)sizeof(cur_user_pass));
+                    store_dirty = 1;
                     msg_ok = 1; str_copy(msg, store_mounted ? "密码已修改并写入磁盘（重启后保留）" : "密码已修改（未挂载磁盘，仅本次有效）", sizeof(msg));
                     mode = 0;
                 }

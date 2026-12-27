@@ -1,22 +1,43 @@
-/* WCT-OS 2.0 login screen (graphical). Shown after lock / logout and at boot only when a
- * password has been set; fresh systems boot straight to the desktop as `user` (no password). */
+/* WCT-OS 2.0 multi-user avatar login + registration (graphical).
+ * Shown after lock / logout and at boot when accounts need a password (or >1 users);
+ * fresh single passwordless `user` still boots straight to the desktop. */
 #ifndef WCT_AUTH_H
 #define WCT_AUTH_H
 
+static void auth_field(int x, int y, int w, int h, const char *buf, int n, int masked,
+                       int focused, const char *ph, const Pal *p)
+{
+    g_round(x, y, w, h, 10, focused ? p->accent : mixc(p->accent, p->panel, 140));
+    g_round(x + 1, y + 1, w - 2, h - 2, 9, mixc(p->panel, p->w1, 140));
+    if (masked) {
+        if (n > 0) {
+            for (int i = 0; i < n; i++) g_circle(x + 18 + i * 13, y + h / 2, 4, p->text);
+        } else if (ph) g_text(x + 14, y + (h - 16) / 2, ph, p->dim);
+        if (focused) g_fill(x + 14 + (n ? n * 13 + 2 : 0), y + h / 2 - 9, 2, 18, p->accent2);
+    } else {
+        if (n > 0) g_text(x + 14, y + (h - 16) / 2, buf, p->text);
+        else if (ph) g_text(x + 14, y + (h - 16) / 2, ph, p->dim);
+        if (focused) g_fill(x + 14 + (n ? g_len(buf) : 0) + 2, y + h / 2 - 9, 2, 18, p->accent2);
+    }
+}
+
+/* returns UID (0 for root, 1000+idx for normal users) */
 static int login_screen(void) {
-    char un[24], pw[24];
-    str_copy(un, user_name, sizeof(un));
-    int nu = strlen_k(un), np = 0;
-    pw[0] = 0;
-    int focus = 1;                 /* 0 = username field, 1 = password field */
-    char err[80]; err[0] = 0;
+    int sel = active_user;
+    if (sel < 0 || sel >= user_n) sel = 0;
+    int mode = 0;                       /* 0 = pick user/login, 1 = register */
+    int focus = 0;                      /* 0 = password field, 1 = login button */
+    char pw[24]; int np = 0; pw[0] = 0;
+    char msg[96]; msg[0] = 0; int msg_ok = 0;
+    /* registration state */
+    char ru[24], rp[24], rp2[24];
+    int rnu = 0, rnp = 0, rnp2 = 0, rav = 0, rfocus = 0;
+    char rmsg[96]; rmsg[0] = 0;
+    ru[0] = rp[0] = rp2[0] = 0;
     ms_enabled = 1;
     for (;;) {
         const Pal *p = pal();
         int W = (int)fb_w, H = (int)fb_h;
-        int cw = 560, ch = 420, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 16;
-        int fx = cx + 64, fw = cw - 128;
-        int uy = cy + 150, py = uy + 84, by = cy + ch - 76;
         mouse_hide();
         draw_wallpaper();
         /* brand */
@@ -24,81 +45,250 @@ static int login_screen(void) {
         g_text_c(38, 26, "W", 0xFFFFFF);
         g_text(60, 24, "WCT OS 2.0", p->text);
         g_text(60 + 92, 24, "| 登录", p->dim);
-        /* card */
-        g_round(cx + 10, cy + 12, cw, ch, 24, mixc(p->w1, 0x000000, 150));
-        g_round(cx - 2, cy - 2, cw + 4, ch + 4, 23, mixc(p->accent, p->panel, 150));
-        g_round(cx, cy, cw, ch, 21, p->panel);
-        g_circle(W / 2, cy + 56, 34, mixc(p->accent, p->panel, 90));
-        g_circle(W / 2, cy + 56, 30, p->accent);
-        g_text_c(W / 2, cy + 48, "WCT", 0xFFFFFF);
-        g_text_c(W / 2, cy + 102, "欢迎回来, 请登录 WCT OS", p->text);
-        /* username field */
-        g_text(fx, uy - 22, "用户名", p->dim);
-        g_round(fx, uy, fw, 44, 10, focus == 0 ? p->accent : mixc(p->accent, p->panel, 140));
-        g_round(fx + 1, uy + 1, fw - 2, 42, 9, mixc(p->panel, p->w1, 140));
-        if (nu > 0) g_text(fx + 14, uy + 14, un, p->text);
-        else g_text(fx + 14, uy + 14, "输入用户名（默认 user, 管理员 root）", p->dim);
-        if (focus == 0) g_fill(fx + 14 + (nu ? g_len(un) : 0) + 2, uy + 13, 2, 18, p->accent2);
-        /* password field */
-        g_text(fx, py - 22, user_pass[0] ? "密码" : "密码（尚未设置，留空直接登录）", p->dim);
-        g_round(fx, py, fw, 44, 10, focus == 1 ? p->accent : mixc(p->accent, p->panel, 140));
-        g_round(fx + 1, py + 1, fw - 2, 42, 9, mixc(p->panel, p->w1, 140));
-        if (np > 0) {
-            for (int i = 0; i < np; i++) g_circle(fx + 20 + i * 14, py + 22, 4, p->text);
-        } else g_text(fx + 14, py + 14, user_pass[0] ? "输入密码" : "无需密码，直接回车或点登录", p->dim);
-        if (focus == 1) g_fill(fx + 14 + (np ? np * 14 : 0), py + 13, 2, 18, p->accent2);
-        /* error line */
-        if (err[0]) g_text_c(W / 2, py + 56, err, p->warn);
-        /* sign in button */
-        g_round(fx, by, fw, 42, 11, p->accent);
-        g_round_grad(fx + 2, by + 2, fw - 4, 38, 9, mixc(p->accent, 0xFFFFFF, 40), p->accent);
-        g_text_c(W / 2, by + 13, "登  录", 0xFFFFFF);
-        /* hints */
-        char hint[160];
-        if (!user_pass[0])
-            str_copy(hint, "账户 user 未设置密码，直接 Enter 即可登录 | root 密码 root | Tab 切换", sizeof(hint));
-        else
-            str_copy(hint, "已设置登录密码：输入密码登录 | root 密码 root | 可在 设置 应用修改", sizeof(hint));
-        g_text_c(W / 2, H - 46, hint, p->dim);
-        g_text_c(W / 2, H - 24, "鼠标可点击输入框或“登录” | WCT OS 2.0 | aqtwWCT95 个人开发者", p->dim);
+
+        if (mode == 0) {
+            int total = user_n + 1;             /* normal accounts + root */
+            if (sel < 0 || sel >= total) sel = 0;
+            int cw = 900, ch = 600, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 10;
+            int tw = 120, th = 90, gap = 8;
+            int lx = cx + 28, ly = cy + 74;
+            int px = cx + 496, pw_ = 356, py = cy + 330, by = cy + 398;
+
+            g_round(cx + 10, cy + 12, cw, ch, 24, mixc(p->w1, 0x000000, 150));
+            g_round(cx - 2, cy - 2, cw + 4, ch + 4, 23, mixc(p->accent, p->panel, 150));
+            g_round(cx, cy, cw, ch, 21, p->panel);
+            /* divider */
+            g_fill(cx + 448, cy + 64, 1, ch - 104, mixc(p->accent, p->panel, 170));
+
+            /* left: account tiles */
+            g_text(lx, cy + 38, "选择用户", p->text);
+            g_round(lx + 336, cy + 38, 44, 20, 10, mixc(p->accent, p->panel, 140));
+            char cnt[8]; cnt[0] = (char)('0' + user_n); cnt[1] = '/'; cnt[2] = (char)('0' + USER_MAX); cnt[3] = 0;
+            g_text_c(lx + 358, cy + 40, cnt, p->text);
+            for (int i = 0; i < total; i++) {
+                int col = i % 3, row = i / 3;
+                int tx = lx + col * (tw + gap), ty = ly + 28 + row * (th + gap);
+                int is_root = (i == user_n);
+                int av = is_root ? AVATAR_ROOT : accounts[i].avatar;
+                const char *nm = is_root ? "root" : accounts[i].name;
+                if (i == sel) {
+                    g_round(tx, ty, tw, th, 14, p->accent);
+                    g_circle(tx + tw / 2, ty + 32, 27, 0xFFFFFF);
+                } else {
+                    g_round(tx, ty, tw, th, 14, mixc(p->accent, p->panel, 150));
+                    g_round(tx + 1, ty + 1, tw - 2, th - 2, 13, mixc(p->panel, p->w1, 150));
+                }
+                draw_avatar(av, tx + tw / 2, ty + 32, 23);
+                int nl = (int)strlen_k(nm); if (nl > 12) nl = 12;
+                char lab[16]; int k; for (k = 0; k < nl; k++) lab[k] = nm[k]; lab[k] = 0;
+                g_text_c(tx + tw / 2, ty + 62, lab, i == sel ? 0xFFFFFF : p->text);
+            }
+            /* register button */
+            int rb_y = cy + ch - 88;
+            int can_reg = user_n < USER_MAX;
+            g_round(lx, rb_y, 384, 42, 11, can_reg ? mixc(p->accent, p->panel, 90) : mixc(p->panel, p->w1, 150));
+            g_round(lx + 1, rb_y + 1, 382, 40, 10, mixc(p->panel, p->w1, 150));
+            g_text_c(lx + 192, rb_y + 13, can_reg ? "+ 注册新用户" : "用户数已满 (8/8)", can_reg ? p->text : p->dim);
+
+            /* right: selected account */
+            int is_root = (sel == user_n);
+            int av = is_root ? AVATAR_ROOT : accounts[sel].avatar;
+            const char *nm = is_root ? "root" : accounts[sel].name;
+            int has_pw = is_root || accounts[sel].pass[0] != 0;
+            int ax = cx + 674, ay = cy + 168;
+            g_circle(ax, ay, 67, mixc(p->accent, p->panel, 120));
+            g_circle(ax, ay, 63, p->panel);
+            draw_avatar(av, ax, ay, 55);
+            g_text_c(ax, ay + 82, nm, p->text);
+            g_text_c(ax, ay + 104, is_root ? "系统管理员 - 管理员账户" : "普通用户 - 欢迎回来", p->dim);
+
+            g_text(px, py - 22, has_pw ? "密码" : "密码（未设置，可直接登录）", p->dim);
+            auth_field(px, py, pw_, 44, pw, np, 1, focus == 0,
+                       has_pw ? "输入密码" : "未设置密码，直接点登录", p);
+            /* login button */
+            int lb_y = by;
+            g_round(px, lb_y, pw_, 44, 11, p->accent);
+            g_round_grad(px + 2, lb_y + 2, pw_ - 4, 40, 9, mixc(p->accent, 0xFFFFFF, 40), p->accent);
+            g_text_c(px + pw_ / 2, lb_y + 14, focus == 1 ? "[ 登 录 ]" : "登  录", 0xFFFFFF);
+            if (msg[0]) g_text_c(px + pw_ / 2, lb_y + 62, msg, msg_ok ? p->accent2 : p->warn);
+            g_text_c(cx + cw / 2, cy + ch - 32,
+                     "方向键/Tab 切换用户 | 输入密码后按 Enter 登录 | root 默认密码 root | 注册账户会保存到磁盘",
+                     p->dim);
+            g_text_c(W / 2, H - 32, "WCT OS 2.0 - 多用户头像登录 - aqtwWCT95 个人开发者", p->dim);
+        } else {
+            /* registration card */
+            int cw = 620, ch = 570, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 6;
+            int fx = cx + 70, fw = 480;
+            int uy = cy + 218, py = cy + 286, cy2 = cy + 354;
+            int by = cy + ch - 88;
+            g_round(cx + 10, cy + 12, cw, ch, 24, mixc(p->w1, 0x000000, 150));
+            g_round(cx - 2, cy - 2, cw + 4, ch + 4, 23, mixc(p->accent, p->panel, 150));
+            g_round(cx, cy, cw, ch, 21, p->panel);
+            g_text(cx + 54, cy + 42, "注册新用户", p->text);
+            g_text(cx + cw - 200, cy + 42, "创建本地账户", p->dim);
+
+            g_text(cx + 54, cy + 84, "选择头像", p->dim);
+            int aw = 6 * 56 + 5 * 10, ax0 = cx + (cw - aw) / 2;
+            for (int i = 0; i < AVATAR_PRESETS; i++) {
+                int acx = ax0 + i * 66 + 28, acy = cy + 150;
+                if (i == rav) {
+                    g_circle(acx, acy, 30, p->accent);
+                    g_circle(acx, acy, 27, 0xFFFFFF);
+                } else {
+                    g_circle(acx, acy, 29, mixc(p->accent, p->panel, 150));
+                    g_circle(acx, acy, 26, p->panel);
+                }
+                draw_avatar(i, acx, acy, 23);
+            }
+            g_text(fx, uy - 20, "用户名（字母/数字/下划线，2-20 位）", p->dim);
+            auth_field(fx, uy, fw, 40, ru, rnu, 0, rfocus == 0, "输入新用户名", p);
+            g_text(fx, py - 20, "密码（1-20 位）", p->dim);
+            auth_field(fx, py, fw, 40, rp, rnp, 1, rfocus == 1, "输入密码", p);
+            g_text(fx, cy2 - 20, "确认密码", p->dim);
+            auth_field(fx, cy2, fw, 40, rp2, rnp2, 1, rfocus == 2, "再次输入密码", p);
+            if (rmsg[0]) g_text_c(cx + cw / 2, cy2 + 58, rmsg, p->warn);
+
+            int bw = 220, bx1 = cx + 70, bx2 = cx + cw - 70 - bw;
+            g_round(bx1, by, bw, 42, 11, p->accent);
+            g_text_c(bx1 + bw / 2, by + 13, "创建账户", 0xFFFFFF);
+            g_round(bx2, by, bw, 42, 11, mixc(p->accent, p->panel, 110));
+            g_text_c(bx2 + bw / 2, by + 13, "返回登录", p->text);
+            g_text_c(cx + cw / 2, cy + ch - 28, "Tab / 上下键切换输入框 | Enter 下一步 | Esc 返回登录", p->dim);
+            g_text_c(W / 2, H - 32, "WCT OS 2.0 - 多用户头像登录 - aqtwWCT95 个人开发者", p->dim);
+        }
+
         mouse_show();
-        /* wait for one event */
-        int submit = 0, changed = 0;
+
+        int submit = 0, changed = 0, do_reg = 0;
         for (;;) {
             input_poll();
             if (ms_click_x >= 0) {
                 int mx = ms_click_x, my = ms_click_y, mbtn = ms_click_btn; ms_click_x = -1;
                 if (!(mbtn & 1)) continue;
-                if (mx >= fx && mx <= fx + fw && my >= uy && my <= uy + 44) { focus = 0; changed = 1; }
-                else if (mx >= fx && mx <= fx + fw && my >= py && my <= py + 44) { focus = 1; changed = 1; }
-                else if (mx >= fx && mx <= fx + fw && my >= by && my <= by + 42) { submit = 1; }
-                if (changed || submit) break;
+                if (mode == 0) {
+                    int cw = 900, ch = 600, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 10;
+                    int tw = 120, th = 90, gap = 8, lx = cx + 28, ly = cy + 74;
+                    int total = user_n + 1;
+                    for (int i = 0; i < total; i++) {
+                        int col = i % 3, row = i / 3;
+                        int tx = lx + col * (tw + gap), ty = ly + 28 + row * (th + gap);
+                        if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+                            sel = i; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1;
+                            break;
+                        }
+                    }
+                    if (changed) break;
+                    int rb_y = cy + ch - 88;
+                    if (mx >= lx && mx < lx + 384 && my >= rb_y && my < rb_y + 42) {
+                        if (user_n < USER_MAX) {
+                            mode = 1; rnu = rnp = rnp2 = 0; ru[0] = rp[0] = rp2[0] = 0;
+                            rav = 0; rfocus = 0; rmsg[0] = 0; changed = 1;
+                        }
+                        break;
+                    }
+                    int px = cx + 496, pw_ = 356, py = cy + 330, by = cy + 398;
+                    if (mx >= px && mx < px + pw_ && my >= py && my < py + 44) { focus = 0; changed = 1; break; }
+                    if (mx >= px && mx < px + pw_ && my >= by && my < by + 44) { submit = 1; break; }
+                } else {
+                    int cw = 620, ch = 570, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 6;
+                    int fx = cx + 70, fw = 480;
+                    int uy = cy + 218, py = cy + 286, cy2 = cy + 354;
+                    int aw = 6 * 56 + 5 * 10, ax0 = cx + (cw - aw) / 2;
+                    int hit_av = 0;
+                    for (int i = 0; i < AVATAR_PRESETS; i++) {
+                        int acx = ax0 + i * 66 + 28, acy = cy + 150;
+                        int dx = mx - acx, dy = my - acy;
+                        if (dx * dx + dy * dy <= 30 * 30) { rav = i; hit_av = 1; changed = 1; break; }
+                    }
+                    if (hit_av) break;
+                    if (mx >= fx && mx < fx + fw && my >= uy && my < uy + 40) { rfocus = 0; changed = 1; break; }
+                    if (mx >= fx && mx < fx + fw && my >= py && my < py + 40) { rfocus = 1; changed = 1; break; }
+                    if (mx >= fx && mx < fx + fw && my >= cy2 && my < cy2 + 40) { rfocus = 2; changed = 1; break; }
+                    int by = cy + ch - 88, bw = 220, bx1 = cx + 70, bx2 = cx + cw - 70 - bw;
+                    if (mx >= bx1 && mx < bx1 + bw && my >= by && my < by + 42) { do_reg = 1; break; }
+                    if (mx >= bx2 && mx < bx2 + bw && my >= by && my < by + 42) {
+                        mode = 0; rmsg[0] = 0; msg[0] = 0; changed = 1; break;
+                    }
+                }
             }
             if (kqn) {
                 int c = keyq_pop();
-                if (c == '\t' || c == K_DOWN || c == K_UP) { focus ^= 1; changed = 1; break; }
-                if (c == '\n' || c == '\r') { if (focus == 0) { focus = 1; changed = 1; break; } submit = 1; break; }
-                if (c == '\b') {
-                    if (focus == 0) { if (nu > 0) { nu--; un[nu] = 0; } }
-                    else { if (np > 0) { np--; pw[np] = 0; } }
-                    err[0] = 0; changed = 1; break;
+                if (mode == 0) {
+                    int total = user_n + 1;
+                    if (c == K_LEFT) { if (sel % 3 > 0) sel--; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break; }
+                    if (c == K_RIGHT) { if (sel % 3 < 2 && sel + 1 < total) sel++; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break; }
+                    if (c == K_UP) { if (sel >= 3) sel -= 3; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break; }
+                    if (c == K_DOWN) { if (sel + 3 < total) sel += 3; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break; }
+                    if (c == '\t') { sel = (sel + 1) % total; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break; }
+                    if (c == '\n' || c == '\r') {
+                        if (focus == 0) submit = 1;
+                        break;
+                    }
+                    if (c == '\b') { if (np > 0) { np--; pw[np] = 0; } msg[0] = 0; changed = 1; break; }
+                    if (c >= 32 && c <= 126) {
+                        if (np < 20) { pw[np++] = (char)c; pw[np] = 0; }
+                        msg[0] = 0; focus = 0; changed = 1; break;
+                    }
+                    continue;
+                } else {
+                    if (c == 27) { mode = 0; rmsg[0] = 0; changed = 1; break; }
+                    if (c == '\t' || c == K_DOWN) { rfocus = (rfocus + 1) % 3; rmsg[0] = 0; changed = 1; break; }
+                    if (c == K_UP) { rfocus = (rfocus + 2) % 3; rmsg[0] = 0; changed = 1; break; }
+                    if (c == '\n' || c == '\r') {
+                        if (rfocus < 2) { rfocus++; rmsg[0] = 0; changed = 1; break; }
+                        do_reg = 1; break;
+                    }
+                    if (c == '\b') {
+                        if (rfocus == 0) { if (rnu > 0) { rnu--; ru[rnu] = 0; } }
+                        else if (rfocus == 1) { if (rnp > 0) { rnp--; rp[rnp] = 0; } }
+                        else { if (rnp2 > 0) { rnp2--; rp2[rnp2] = 0; } }
+                        rmsg[0] = 0; changed = 1; break;
+                    }
+                    if (c >= 32 && c <= 126) {
+                        if (rfocus == 0) { if (rnu < 20) { ru[rnu++] = (char)c; ru[rnu] = 0; } }
+                        else if (rfocus == 1) { if (rnp < 20) { rp[rnp++] = (char)c; rp[rnp] = 0; } }
+                        else { if (rnp2 < 20) { rp2[rnp2++] = (char)c; rp2[rnp2] = 0; } }
+                        rmsg[0] = 0; changed = 1; break;
+                    }
+                    continue;
                 }
-                if (c >= 32 && c <= 126) {
-                    if (focus == 0) { if (nu < 20) { un[nu++] = (char)c; un[nu] = 0; } }
-                    else { if (np < 20) { pw[np++] = (char)c; pw[np] = 0; } }
-                    err[0] = 0; changed = 1; break;
-                }
-                continue;
             }
             __asm__ volatile("pause");
         }
         if (changed) continue;
-        if (submit) {
-            un[nu] = 0; pw[np] = 0;
-            if (strcmp_k(un, "root") == 0 && strcmp_k(pw, ROOT_PASS) == 0) return 0;
-            if (strcmp_k(un, user_name) == 0 && strcmp_k(pw, user_pass) == 0) return 1000;
-            str_copy(err, "用户名或密码错误, 请重试", sizeof(err));
-            np = 0; pw[0] = 0; focus = 1;
+        if (mode == 0 && submit) {
+            pw[np] = 0;
+            int is_root = (sel == user_n);
+            const char *expect = is_root ? ROOT_PASS : accounts[sel].pass;
+            if (is_root || expect[0]) {
+                if (strcmp_k(pw, expect) != 0) {
+                    str_copy(msg, "密码错误，请重试", sizeof(msg)); msg_ok = 0;
+                    np = 0; pw[0] = 0; focus = 0; continue;
+                }
+            }
+            if (is_root) return 0;
+            active_user = sel;
+            return uid_of_user(sel);
+        }
+        if (mode == 1 && do_reg) {
+            ru[rnu] = 0; rp[rnp] = 0; rp2[rnp2] = 0;
+            if (!uname_valid(ru)) str_copy(rmsg, "用户名无效：2-20 位字母/数字/下划线/短横线", sizeof(rmsg));
+            else if (accounts_find(ru, -1) >= 0) str_copy(rmsg, "用户名已存在，请换一个", sizeof(rmsg));
+            else if (rnp < 1 || rnp > 20) str_copy(rmsg, "密码长度需为 1-20 位", sizeof(rmsg));
+            else if (strcmp_k(rp, rp2) != 0) str_copy(rmsg, "两次输入的密码不一致", sizeof(rmsg));
+            else if (user_n >= USER_MAX) str_copy(rmsg, "用户数已满（最多 8 个）", sizeof(rmsg));
+            else {
+                int idx = account_add(ru, rp, rav);
+                if (idx < 0) str_copy(rmsg, "创建账户失败，请重试", sizeof(rmsg));
+                else {
+                    sel = idx; np = 0; pw[0] = 0; focus = 0;
+                    str_copy(msg, "注册成功！请输入密码登录", sizeof(msg)); msg_ok = 1;
+                    mode = 0; rmsg[0] = 0; rnu = rnp = rnp2 = 0; ru[0] = rp[0] = rp2[0] = 0;
+                    store_dirty = 1;
+                    store_poll();
+                    store_sync();
+                }
+            }
             continue;
         }
     }

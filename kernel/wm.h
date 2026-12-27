@@ -11,7 +11,9 @@
 #define WM_POOL_WORDS (4 * 1024 * 1024)   /* 16 MiB window-canvas pool (fits a maximized 1080p window + other apps) */
 #define WM_KEY 0x00FF00FEu                 /* transparent key colour in window canvases */
 
-enum { APP_TERMINAL = 0, APP_FILES, APP_EDITOR, APP_CALC, APP_THEMES, APP_MONITOR, APP_CLOCK, APP_SYSTEM, APP_SETTINGS, APP_HELP, APP_COUNT };
+enum { APP_TERMINAL = 0, APP_FILES, APP_EDITOR, APP_CALC, APP_THEMES, APP_MONITOR, APP_CLOCK, APP_SYSTEM, APP_SETTINGS, APP_HELP, APP_GAMES, APP_PAINT, APP_COUNT };
+static void app_games(void);
+static void app_paint(void);
 
 typedef struct {
     const char *title;
@@ -30,6 +32,8 @@ static void wm_ent_clock(int a) { (void)a; app_clock(); }
 static void wm_ent_system(int a) { (void)a; app_system(); }
 static void wm_ent_settings(int a) { (void)a; app_settings(); }
 static void wm_ent_help(int a) { (void)a; app_help(); }
+static void wm_ent_games(int a) { (void)a; app_games(); }
+static void wm_ent_paint(int a) { (void)a; app_paint(); }
 
 static const WmApp wm_apps[APP_COUNT] = {
     { "终端",   900, 580, 62,  92,  96, 1, "GUI 终端窗口 (wctsh)",          "terminal", wm_ent_terminal },
@@ -42,6 +46,8 @@ static const WmApp wm_apps[APP_COUNT] = {
     { "系统",   700, 540, 162, 116, 48, 0, "系统信息 (关于)",                "system",   wm_ent_system },
     { "设置",   720, 560, 146, 92,  64, 0, "系统设置 (账户/密码/外观)",      "settings", wm_ent_settings },
     { "帮助",   640, 560, 212, 150, 32, 0, "桌面帮助窗口",                   "help",     wm_ent_help },
+    { "游戏",   760, 600, 118,  64, 92, 0, "经典小游戏 (贪吃蛇/2048/扫雷)",   "games",    wm_ent_games },
+    { "画图",   780, 600, 108,  64, 72, 0, "画图 (鼠标绘制)",                "paint",    wm_ent_paint },
 };
 
 /* ---- window canvas pool ---- */
@@ -277,6 +283,8 @@ static int wm_min_w(int app) {
     case APP_SYSTEM:   return 560;
     case APP_SETTINGS: return 560;
     case APP_HELP:     return 580;
+    case APP_GAMES:    return 620;
+    case APP_PAINT:    return 660;
     }
     return 320;
 }
@@ -292,6 +300,8 @@ static int wm_min_h(int app) {
     case APP_SYSTEM:   return 520;
     case APP_SETTINGS: return 440;
     case APP_HELP:     return 520;
+    case APP_GAMES:    return 500;
+    case APP_PAINT:    return 500;
     }
     return 280;
 }
@@ -593,36 +603,54 @@ static int wm_drag_rect_hit(Win *w, int mx, int my) {
 
 /* ---- per-second timer: taskbar clock, clock app redraw, terminal cursor blink ---- */
 static void gt_cursor_blink_toggle(void);
+static u64 wm_game_tick_t;
 static void wm_tick(void) {
     int Y, M, D, h, mi, s; cmos_now(&Y, &M, &D, &h, &mi, &s);
-    if (wm_tick_sec < 0) { wm_tick_sec = s; wm_blink_sec = s; return; }
-    if (s == wm_tick_sec) return;
-    wm_tick_sec = s;
-    store_poll();                      /* persist files / accounts / theme / icon positions */
-    mouse_hide(); ms_enabled = 1; wm_draw_taskbar(); mouse_show();
-    if (wm_focus >= 0) {
-        Win *cw = &wm_wins[wm_focus];
-        if (cw->used && cw->alive && cw->app == APP_CLOCK && !cw->minimized && cw->waiting) {
-            wm_resume(wm_focus, EV_TICK);
-            if (wm_wins[wm_focus].used) {
+    if (wm_tick_sec < 0) { wm_tick_sec = s; wm_blink_sec = s; wm_game_tick_t = desk_rdtsc(); return; }
+    if (s != wm_tick_sec) {
+        wm_tick_sec = s;
+        store_poll();                      /* persist files / accounts / theme / icon positions */
+        mouse_hide(); ms_enabled = 1; wm_draw_taskbar(); mouse_show();
+        if (wm_focus >= 0) {
+            Win *cw = &wm_wins[wm_focus];
+            if (cw->used && cw->alive && (cw->app == APP_CLOCK || cw->app == APP_GAMES) && !cw->minimized && cw->waiting) {
+                wm_resume(wm_focus, EV_TICK);
+                if (wm_wins[wm_focus].used) {
+                    mouse_hide(); ms_enabled = 1;
+                    wm_blit(&wm_wins[wm_focus]);
+                    wm_draw_taskbar();
+                    mouse_show();
+                } else wm_repaint_all();
+            }
+        }
+        int ts = wm_find_app(APP_TERMINAL);
+        if (ts >= 0 && wm_wins[ts].used && wm_wins[ts].waiting && !wm_wins[ts].minimized && wm_focus == ts) {
+            Win *tw = &wm_wins[ts];
+            if (tw->s_gt_active) {
+                mouse_hide();
+                wm_bind(tw);
+                gt_cursor_blink_toggle();
+                rt_clear(); gt_active = 0; ms_enabled = 1;
+                wm_blit(tw);
+                wm_draw_taskbar();
+                mouse_show();
+            }
+        }
+    }
+    /* classic games: ~12 fps step while focused */
+    u64 now = desk_rdtsc();
+    if (desk_ms_ticks(now - wm_game_tick_t) >= 85) {
+        wm_game_tick_t = now;
+        int gs = wm_find_app(APP_GAMES);
+        if (gs >= 0 && wm_focus == gs && wm_wins[gs].used && wm_wins[gs].alive && wm_wins[gs].waiting && !wm_wins[gs].minimized) {
+            wm_resume(gs, EV_TICK);
+            if (wm_wins[gs].used) {
                 mouse_hide(); ms_enabled = 1;
-                wm_blit(&wm_wins[wm_focus]);
+                wm_blit(&wm_wins[gs]);
                 wm_draw_taskbar();
                 mouse_show();
             } else wm_repaint_all();
         }
-    }
-    int ts = wm_find_app(APP_TERMINAL);
-    if (ts >= 0 && wm_wins[ts].used && wm_wins[ts].waiting && !wm_wins[ts].minimized && wm_focus == ts) {
-        Win *tw = &wm_wins[ts];
-        if (!tw->s_gt_active) return;
-        mouse_hide();
-        wm_bind(tw);
-        gt_cursor_blink_toggle();
-        rt_clear(); gt_active = 0; ms_enabled = 1;
-        wm_blit(tw);
-        wm_draw_taskbar();
-        mouse_show();
     }
 }
 /* wrapper so wm.h does not depend on blink state beyond gterm */
@@ -642,7 +670,10 @@ static void wm_open_icon(int hit) {
         else if (hit == 5) wm_open(APP_MONITOR, -1);
         else if (hit == 6) wm_open(APP_CLOCK, -1);
         else if (hit == 7) wm_open(APP_SYSTEM, -1);
-        else wm_open(APP_SETTINGS, -1);
+        else if (hit == 8) wm_open(APP_SETTINGS, -1);
+        else if (hit == 9) wm_open(APP_GAMES, -1);
+        else if (hit == 10) wm_open(APP_PAINT, -1);
+        else wm_open(APP_HELP, -1);
     } else {
         int fs[RAMFS_MAX]; int nfs = desk_fs_list(fs);
         int idx = hit - N_ICONS;

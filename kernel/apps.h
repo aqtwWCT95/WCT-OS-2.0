@@ -379,7 +379,9 @@ static void app_monitor(void) {
         g_text(bx, ry, "处理器", p->dim);
         int bl = strlen_k(br); if (bl > 46) bl = 46; for (int i = 0; i < bl; i++) g_char(bx + 130 + i * 8, ry, (u8)br[i], p->text); ry += 18;
         g_text(bx, ry, "当前用户", p->dim); g_text(bx + 130, ry, uname_of(cur_uid), cur_uid == 0 ? p->warn : p->ok);
-        g_text(bx + 190, ry, cur_uid == 0 ? "uid=0 (root)" : "uid=1000", p->dim);
+        { char uidb[20]; str_copy(uidb, "uid=", sizeof(uidb)); char nb[12]; itoa_k(cur_uid, nb);
+          int ul = strlen_k(uidb); for (int ui = 0; nb[ui] && ul < 18; ui++) uidb[ul++] = nb[ui]; uidb[ul] = 0;
+          g_text(bx + 190, ry, uidb, p->dim); }
         g_text(bx + 330, ry, "用户态任务:", p->dim); itoa_k(proc_count(), num); g_text(bx + 424, ry, num, p->accent2); ry += 18;
         g_text(bx, ry, "主题/壁纸", p->dim); g_text(bx + 130, ry, themes[cur_theme].name, p->text); g_text(bx + 230, ry, wp_names[ui_wp], p->dim);
         g_text(bx + 330, ry, "Linux 模块:", p->dim);
@@ -543,11 +545,11 @@ static void app_system(void) {
         g_text(bx, ry, "厂商", p->dim); g_text(bx + 130, ry, vn, p->text); ry += 21;
         char num[32];
         g_text(bx, ry, "内存", p->dim); itoa_k((i64)mb_mem_total_kb, num); g_text(bx + 130, ry, num, p->text); g_text(bx + 130 + g_len(num) + 8, ry, "KiB（Multiboot2）", p->dim); ry += 21;
-        g_text(bx, ry, "显卡", p->dim); g_text(bx + 130, ry, "1024x768x32 线性帧缓冲，8x16 英文 + 16x16 中文点阵", p->text); ry += 21;
-        g_text(bx, ry, "桌面", p->dim); g_text(bx + 130, ry, "3 列图标（9 应用 + 文件夹/文件），多窗口，底部悬浮 Dock（红点=使用中，红线=已隐藏）", p->text); ry += 21;
-        g_text(bx, ry, "存储", p->dim); g_text(bx + 130, ry, store_mounted ? "磁盘 WCTSTORE 分区：文件/账户/主题/图标位置掉电保留" : "未发现 WCTSTORE 分区：仅内存 ramfs", store_mounted ? p->ok : p->warn); ry += 21;
-        g_text(bx, ry, "输入", p->dim); g_text(bx + 130, ry, "PS/2 键鼠（指针、单击、右键菜单、幽灵框拖动标题栏）", p->text); ry += 21;
-        g_text(bx, ry, "用户态", p->dim); { char ub[80]; app_title_cat(ub, 80, uname_of(1000), " (uid 1000), 默认无密码直接进桌面 / root (uid 0)，sudo 提权"); g_text(bx + 130, ry, ub, p->text); } ry += 21;
+        g_text(bx, ry, "显卡", p->dim); g_text(bx + 130, ry, "1024x768 / 1920x1080 线性帧缓冲，8x16 英文 + 16x16 中文点阵", p->text); ry += 21;
+        g_text(bx, ry, "桌面", p->dim); g_text(bx + 130, ry, "3 列图标（11 应用 + 文件夹/文件），多窗口，悬浮 Dock（红点=使用中，红线=已隐藏）", p->text); ry += 21;
+        g_text(bx, ry, "存储", p->dim); g_text(bx + 130, ry, store_mounted ? "磁盘 WCTSTORE 分区：文件/多用户账户/主题/图标位置掉电保留" : "未发现 WCTSTORE 分区：仅内存 ramfs", store_mounted ? p->ok : p->warn); ry += 21;
+        g_text(bx, ry, "输入", p->dim); g_text(bx + 130, ry, "PS/2 + USB xHCI 键鼠（指针、双击图标、右键菜单、幽灵框拖动/缩放）", p->text); ry += 21;
+        g_text(bx, ry, "用户态", p->dim); { char ub[96]; app_title_cat(ub, 96, uname_of(cur_uid), " 多用户头像登录/注册，uid 1000+序号，root uid 0，sudo 提权"); g_text(bx + 130, ry, ub, p->text); } ry += 21;
         char cbuf[24]; itoa_k(N_CMDS, cbuf);
         g_text(bx, ry, "命令行", p->dim); g_text(bx + 130, ry, "wctsh:", p->text);
         g_text(bx + 130 + 56, ry, cbuf, p->accent2);
@@ -584,21 +586,17 @@ static void app_help(void) {
         g_text(bx, y, "悬浮栏操作             右键桌面应用/文件固定；右键栏内图标取消固定 / 关闭", p->text); y += 19;
         g_text(bx, y, "关机按钮               悬浮栏正下方的红色电源按钮，保存数据后关机", p->text); y += 19;
         g_text(bx, y, "右键菜单               桌面/图标/窗口右键：新建、重命名、删除、最小化/关闭", p->text); y += 19;
-        g_text(bx, y, "桌面快捷键             方向键/Tab 选图标  Enter 打开  1-9 启动应用  ? 帮助", p->text); y += 19;
-        g_text(bx, y, "T 主题  W 壁纸         也可点击顶栏“主题 / 壁纸”或使用右键菜单", p->text); y += 19;
-        g_text(bx, y, "设置应用               修改用户名、密码、主题、壁纸、锁定/注销", p->text); y += 24;
+        g_text(bx, y, "桌面快捷键             方向键/Tab 选图标  Enter/双击打开  T 主题  W 壁纸  ? 帮助", p->text); y += 19;
+        g_text(bx, y, "桌面图标               双击打开，长按拖动换位置，右键紧凑菜单（系统应用不可改名）", p->text); y += 19;
+        g_text(bx, y, "设置应用               修改用户名、密码、头像、主题、壁纸、锁定/注销", p->text); y += 24;
         g_text(bx, y, "登录与账户", p->accent); y += 22;
-        {
-            char ub[96]; app_title_cat(ub, 96, "默认账户 ", uname_of(1000));
-            g_text(bx, y, ub, p->text); y += 19;
-        }
-        g_text(bx, y, store_mounted ? "登录：默认 user 未设密码时开机直接进桌面；root 密码 root"
-                                    : "登录：默认 user 未设密码直接进桌面；root 密码 root（无存储分区）", p->text); y += 19;
-        g_text(bx, y, "在 设置 或 passwd/rename 修改账户，写入磁盘后重启保留", p->text); y += 19;
-        g_text(bx, y, "终端: sudo su 变 root；passwd / rename / lock / logout / users", p->text); y += 24;
+        g_text(bx, y, "登录页：头像 + 密码，左侧选用户（含 root），支持注册新用户（最多 8 个）", p->text); y += 19;
+        g_text(bx, y, "默认 user 无密码且仅一个账户时不阻拦开机；root 密码 root；登录数据存磁盘", p->text); y += 19;
+        g_text(bx, y, "在 登录页/设置/终端(passwd,rename) 管理账户，重启后保留", p->text); y += 19;
+        g_text(bx, y, "终端: sudo su 变 root；passwd / rename / users / su <用户> / lock / logout", p->text); y += 24;
         g_text(bx, y, "终端特性", p->accent); y += 22;
         g_text(bx, y, "Tab 补全、↑↓ 历史、→ 接受淡蓝色行内命令建议、光标闪烁", p->text); y += 19;
-        g_text(bx, y, "1 终端 2 文件 3 编辑器 4 计算器 5 主题 6 监视器 7 时钟 8 系统 9 设置", p->dim); y += 19;
+        g_text(bx, y, "桌面图标：终端 文件 编辑器 计算器 主题 监视器 时钟 系统 设置 游戏 画图", p->dim); y += 19;
         g_text(bx, wy + wh - 32, "Esc/× 关闭   拖标题栏移动   拖边缘缩放   双击标题栏最大化", p->accent2);
         mouse_show();
         int c = ui_get_event();

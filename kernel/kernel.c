@@ -709,20 +709,20 @@ void kernel_main(u64 magic, u64 info) {
     else log_add("network: NIC detected, waiting for configuration (run dhcp)");
     if (store_mounted) log_add("storage: WCTSTORE partition mounted, changes are saved to disk");
     else log_add("storage: no WCTSTORE partition found, running from RAM only");
-    log_add("userland: user (uid 1000, default), root (uid 0), 4 tasks");
-    log_add("multi-window desktop + start menu + help button + Settings app + 9 apps");
+    log_add("userland: multi-user avatar accounts, default user (uid 1000), root (uid 0), 4 tasks");
+    log_add("multi-window desktop + floating dock + Settings + 12 apps (games + paint)");
     /* enable SYSCALL: LSTAR/STAR/EFER.SCE */
     wrmsr64(0xC0000082, (u64)lx_syscall_entry);
     wrmsr64(0xC0000081, ((u64)0x08) << 32);
     wrmsr64(0xC0000080, rdmsr64(0xC0000080) | 1);
     /* login screen (skipped on boot while no password is set) -> GUI desktop <-> native text terminal */
     if (!fb_addr) { run_terminal(); for (;;) __asm__ volatile("cli; hlt"); }
-    int need_login = (user_pass[0] != 0);
+    int need_login = accounts_need_login();
     for (;;) {
         if (need_login) {
-            int u = login_screen();             /* graphical login: normal user or root */
+            int u = login_screen();             /* graphical multi-user avatar login: normal user or root */
             cur_uid = u; sudo_depth = 0;
-        } else { cur_uid = 1000; sudo_depth = 0; }
+        } else { cur_uid = uid_of_user(active_user); sudo_depth = 0; }
         mouse_hide(); ms_enabled = 1;
         for (;;) {
             mode_request = 0;

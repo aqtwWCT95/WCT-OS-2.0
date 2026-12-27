@@ -3,9 +3,93 @@
 #define WCT_ICONS_H
 
 #define IP(v) ((s * (v)) / 100)
-#define N_ICONS 9
+#define N_ICONS 11
 
-static const char *icon_labels[N_ICONS] = { "终端", "文件", "编辑器", "计算器", "主题", "监视器", "时钟", "系统", "设置" };
+static const char *icon_labels[N_ICONS] = { "终端", "文件", "编辑器", "计算器", "主题", "监视器", "时钟", "系统", "设置", "游戏", "画图" };
+
+/* ---- preset avatars (0..5 normal presets, 6 = root/admin) ---- */
+static void draw_avatar(int av, int cx, int cy, int r) {
+    if (r < 8) r = 8;
+    if (av < 0 || av > AVATAR_ROOT) av = 0;
+    static const u32 bgs[7] = {
+        0x3B82F6, 0xF59E0B, 0x8B5CF6, 0x22C55E, 0xF472B6, 0xFBBF24, 0xCA8A04
+    };
+    u32 bg = bgs[av];
+    g_circle(cx + r / 16 + 1, cy + r / 14 + 2, r, mixc(pal()->w1, 0x000000, 130));
+    g_circle(cx, cy, r, bg);
+    g_circle(cx, cy, r - 1, bg);
+    int e = r * 7 / 100; if (e < 1) e = 1;
+    if (av == 0) {                      /* 蓝色短发人像 */
+        g_circle(cx, cy - r * 8 / 100, r * 58 / 100, 0x1E3A8A);
+        g_circle(cx, cy + r * 10 / 100, r * 50 / 100, 0xFDE7D2);
+        g_circle(cx - r * 19 / 100, cy + r * 4 / 100, e, 0x1F2937);
+        g_circle(cx + r * 19 / 100, cy + r * 4 / 100, e, 0x1F2937);
+        g_line(cx - r * 13 / 100, cy + r * 23 / 100, cx, cy + r * 30 / 100, 0xB45309, e);
+        g_line(cx, cy + r * 30 / 100, cx + r * 13 / 100, cy + r * 23 / 100, 0xB45309, e);
+    } else if (av == 1) {               /* 橘猫 */
+        g_round(cx - r * 48 / 100, cy - r * 55 / 100, r * 24 / 100, r * 34 / 100, r / 8, 0xFFF3D6);
+        g_round(cx + r * 24 / 100, cy - r * 55 / 100, r * 24 / 100, r * 34 / 100, r / 8, 0xFFF3D6);
+        g_circle(cx, cy + r * 6 / 100, r * 52 / 100, 0xFFF3D6);
+        g_circle(cx - r * 19 / 100, cy, e, 0x3F2A14);
+        g_circle(cx + r * 19 / 100, cy, e, 0x3F2A14);
+        g_circle(cx, cy + r * 12 / 100, e, 0xEC4899);
+        g_line(cx - r * 24 / 100, cy + r * 17 / 100, cx - r * 46 / 100, cy + r * 13 / 100, 0x92400E, 1);
+        g_line(cx - r * 24 / 100, cy + r * 22 / 100, cx - r * 46 / 100, cy + r * 26 / 100, 0x92400E, 1);
+        g_line(cx + r * 24 / 100, cy + r * 17 / 100, cx + r * 46 / 100, cy + r * 13 / 100, 0x92400E, 1);
+        g_line(cx + r * 24 / 100, cy + r * 22 / 100, cx + r * 46 / 100, cy + r * 26 / 100, 0x92400E, 1);
+    } else if (av == 2) {               /* 机器人 */
+        g_line(cx, cy - r * 54 / 100, cx, cy - r * 72 / 100, 0xEDE9FE, 2);
+        g_circle(cx, cy - r * 76 / 100, r * 8 / 100 > 2 ? r * 8 / 100 : 2, 0xEC4899);
+        g_round(cx - r * 52 / 100, cy - r * 40 / 100, r * 104 / 100, r * 86 / 100, r / 5, 0xE5E7EB);
+        g_round(cx - r * 39 / 100, cy - r * 17 / 100, r * 23 / 100, r * 20 / 100, r / 10, 0x2563EB);
+        g_round(cx + r * 16 / 100, cy - r * 17 / 100, r * 23 / 100, r * 20 / 100, r / 10, 0x2563EB);
+        g_round(cx - r * 24 / 100, cy + r * 18 / 100, r * 48 / 100, r * 10 / 100, r / 20, 0x4B5563);
+    } else if (av == 3) {               /* 青蛙 */
+        g_circle(cx - r * 28 / 100, cy - r * 40 / 100, r * 21 / 100, 0x86EFAC);
+        g_circle(cx + r * 28 / 100, cy - r * 40 / 100, r * 21 / 100, 0x86EFAC);
+        g_circle(cx - r * 28 / 100, cy - r * 42 / 100, r * 10 / 100 > 1 ? r * 10 / 100 : 1, 0xFFFFFF);
+        g_circle(cx + r * 28 / 100, cy - r * 42 / 100, r * 10 / 100 > 1 ? r * 10 / 100 : 1, 0xFFFFFF);
+        g_circle(cx - r * 28 / 100, cy - r * 42 / 100, e, 0x14532D);
+        g_circle(cx + r * 28 / 100, cy - r * 42 / 100, e, 0x14532D);
+        g_circle(cx, cy + r * 10 / 100, r * 52 / 100, 0xBEF264);
+        g_circle(cx - r * 20 / 100, cy + r * 2 / 100, e, 0x14532D);
+        g_circle(cx + r * 20 / 100, cy + r * 2 / 100, e, 0x14532D);
+        g_line(cx - r * 24 / 100, cy + r * 24 / 100, cx, cy + r * 32 / 100, 0x14532D, e);
+        g_line(cx, cy + r * 32 / 100, cx + r * 24 / 100, cy + r * 24 / 100, 0x14532D, e);
+    } else if (av == 4) {               /* 兔子 */
+        g_round(cx - r * 34 / 100, cy - r * 88 / 100, r * 22 / 100, r * 56 / 100, r / 3, 0xFFE4E6);
+        g_round(cx + r * 12 / 100, cy - r * 88 / 100, r * 22 / 100, r * 56 / 100, r / 3, 0xFFE4E6);
+        g_round(cx - r * 29 / 100, cy - r * 80 / 100, r * 12 / 100, r * 36 / 100, r / 4, 0xFDA4AF);
+        g_round(cx + r * 17 / 100, cy - r * 80 / 100, r * 12 / 100, r * 36 / 100, r / 4, 0xFDA4AF);
+        g_circle(cx, cy + r * 14 / 100, r * 48 / 100, 0xFFE4E6);
+        g_circle(cx - r * 18 / 100, cy + r * 8 / 100, e, 0x831843);
+        g_circle(cx + r * 18 / 100, cy + r * 8 / 100, e, 0x831843);
+        g_circle(cx, cy + r * 20 / 100, e, 0xEC4899);
+    } else if (av == 5) {               /* 小鸡 */
+        g_line(cx - r * 10 / 100, cy - r * 50 / 100, cx - r * 16 / 100, cy - r * 67 / 100, 0xF59E0B, 2);
+        g_line(cx, cy - r * 52 / 100, cx, cy - r * 70 / 100, 0xF59E0B, 2);
+        g_line(cx + r * 10 / 100, cy - r * 50 / 100, cx + r * 16 / 100, cy - r * 67 / 100, 0xF59E0B, 2);
+        g_circle(cx, cy + r * 6 / 100, r * 54 / 100, 0xFEF08A);
+        g_circle(cx - r * 19 / 100, cy - r * 4 / 100, e, 0x422006);
+        g_circle(cx + r * 19 / 100, cy - r * 4 / 100, e, 0x422006);
+        g_round(cx - r * 12 / 100, cy + r * 10 / 100, r * 24 / 100, r * 14 / 100, r / 8, 0xF97316);
+        g_line(cx - r * 12 / 100, cy + r * 17 / 100, cx + r * 12 / 100, cy + r * 17 / 100, 0xC2410C, 1);
+    } else {                            /* root 管理员：金色徽章 + R */
+        g_circle(cx, cy, r * 76 / 100, 0xFEF3C7);
+        g_circle(cx, cy, r * 64 / 100, 0x92400E);
+        int fs = r / 10;
+        if (fs < 1) fs = 1;
+        if (fs > 4) fs = 4;
+        const u8 *g = font8x16['R' - 32];
+        int gw = 8 * fs;
+        int gx = cx - gw / 2, gy = cy - 8 * fs;
+        for (int rr = 0; rr < 16; rr++) {
+            u8 bits = g[rr];
+            if (!bits) continue;
+            for (int cc = 0; cc < 8; cc++) if (bits & (0x80 >> cc)) g_fill(gx + cc * fs, gy + rr * fs, fs, fs, 0xFFFFFF);
+        }
+    }
+}
 
 static void ico_tile(int x, int y, int s, u32 c1, u32 c2) {
     const Pal *p = pal();
@@ -152,6 +236,34 @@ static void ico_help(int x, int y, int s) {
     g_text_c(cx, y + IP(36), "?", 0xFFFFFF);
 }
 
+static void ico_games(int x, int y, int s) {
+    /* modern rounded gamepad tile */
+    ico_tile(x, y, s, g_rgb(192, 132, 252), g_rgb(88, 28, 135));
+    int bx = x + IP(12), by = y + IP(31), bw = IP(76), bh = IP(44);
+    g_round(bx, by, bw, bh, IP(18), g_rgb(248, 250, 252));
+    g_round(bx + IP(5), by + IP(5), bw - IP(10), IP(10), IP(5), g_rgb(224, 231, 255));
+    /* D-pad */
+    g_round(x + IP(24), y + IP(47), IP(5), IP(17), 2, g_rgb(51, 65, 85));
+    g_round(x + IP(18), y + IP(53), IP(17), IP(5), 2, g_rgb(51, 65, 85));
+    /* action buttons */
+    g_circle(x + IP(65), y + IP(50), IP(5), g_rgb(244, 63, 94));
+    g_circle(x + IP(75), y + IP(58), IP(5), g_rgb(59, 130, 246));
+    g_circle(x + IP(55), y + IP(58), IP(4), g_rgb(250, 204, 21));
+}
+static void ico_paint(int x, int y, int s) {
+    /* painter's palette + brush tile */
+    ico_tile(x, y, s, g_rgb(251, 146, 60), g_rgb(190, 24, 93));
+    g_circle(x + IP(45), y + IP(51), IP(29), g_rgb(255, 251, 235));
+    g_circle(x + IP(45), y + IP(56), IP(15), g_rgb(254, 243, 199));
+    g_circle(x + IP(27), y + IP(43), IP(5), g_rgb(239, 68, 68));
+    g_circle(x + IP(43), y + IP(32), IP(5), g_rgb(250, 204, 21));
+    g_circle(x + IP(59), y + IP(36), IP(5), g_rgb(34, 197, 94));
+    g_circle(x + IP(64), y + IP(50), IP(5), g_rgb(59, 130, 246));
+    g_circle(x + IP(24), y + IP(57), IP(5), g_rgb(168, 85, 247));
+    /* brush */
+    g_line(x + IP(61), y + IP(77), x + IP(82), y + IP(56), g_rgb(120, 53, 15), 4);
+    g_line(x + IP(55), y + IP(82), x + IP(63), y + IP(74), g_rgb(255, 255, 255), 3);
+}
 static void draw_icon(int id, int x, int y, int s) {
     switch (id) {
     case 0: ico_terminal(x, y, s); break;
@@ -163,6 +275,8 @@ static void draw_icon(int id, int x, int y, int s) {
     case 6: ico_clock(x, y, s); break;
     case 7: ico_system(x, y, s); break;
     case 8: ico_settings(x, y, s); break;
+    case 9: ico_games(x, y, s); break;
+    case 10: ico_paint(x, y, s); break;
     default: ico_help(x, y, s); break;
     }
 }

@@ -7,7 +7,7 @@
 #include "disk.h"
 
 #define STORE_MAGIC 0x32545357u   /* "WST2" */
-#define STORE_VER   3u
+#define STORE_VER   4u
 #define STORE_ICON_MAX 48
 #define STORE_DOCK_MAX 12
 
@@ -15,12 +15,15 @@ typedef struct {
     u32 magic, ver;
     int ramfs_n;
     RamFile ramfs[RAMFS_MAX];
-    char user_name[24];
+    char user_name[24];       /* legacy mirror of the active user (for tools/debug) */
     char user_pass[24];
     int cur_theme, ui_wp;
     int icon_set[STORE_ICON_MAX], icon_x[STORE_ICON_MAX], icon_y[STORE_ICON_MAX];
     int dock_n;
     int dock_pins[STORE_DOCK_MAX];
+    int user_n;               /* number of normal accounts (1..USER_MAX) */
+    int active_user;          /* last logged-in account index */
+    UserAccount users[USER_MAX];
     u32 csum;
 } StoreImg;
 

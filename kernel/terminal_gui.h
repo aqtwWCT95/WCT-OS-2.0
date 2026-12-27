@@ -146,20 +146,21 @@ static void app_terminal(void) {
         mouse_show();
         int r = read_line();
         if (r == -2) break;              /* clicked mouse close button / Esc on empty line */
-        int is_exit = !strcmp_k(input_buf, "exit") || !strcmp_k(input_buf, "logout");
+        int is_exit = !strcmp_k(input_buf, "exit");
+        int is_logout = !strcmp_k(input_buf, "logout");
         if (is_exit && cur_uid == 0 && sudo_depth) {
-            cur_uid = 1000; sudo_depth = 0;
-            kprintf("已退出 root，返回 %s\r\n", uname_of(1000));
+            cur_uid = uid_of_user(active_user); sudo_depth = 0;
+            kprintf("已退出 root，返回 %s\r\n", uname_of(cur_uid));
             continue;
         }
         hist_push(input_buf);
         log_add(input_buf);
         shell_leave = 0;
         if (!is_exit) { mouse_hide(); run_command(0); mouse_show(); }
-        if (is_exit || shell_leave || mode_request == 2) { shell_leave = 0; break; }
+        if (is_exit || is_logout || shell_leave || mode_request == 2 || mode_request == 3) { shell_leave = 0; break; }
     }
     gt_active = 0;
-    if (mode_request != 2) { cur_uid = 1000; sudo_depth = 0; }   /* 关窗回桌面：提示符降回 wct95 */
+    if (mode_request != 2) { if (cur_uid == 0) cur_uid = uid_of_user(active_user); sudo_depth = 0; }   /* 关窗回桌面 */
     proc_set(sh, "空闲");
     proc_app_end(tp);
     ui_close_reset();

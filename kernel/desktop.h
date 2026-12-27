@@ -23,8 +23,8 @@
 static int desk_sel;
 static int desk_theme_x0 = -1, desk_theme_x1 = -1, desk_wp_x0 = -1, desk_wp_x1 = -1;
 /* floating dock pinned entries: app id 0..9, or 100 + ramfs index for desktop files/folders */
-static int dock_n = 4;
-static int dock_pins[STORE_DOCK_MAX] = { 0, 1, 8, 9 };
+static int dock_n = 6;
+static int dock_pins[STORE_DOCK_MAX] = { 0, 1, 8, 9, 10, 11 };
 /* custom desktop icon positions (long-press an icon to drag it; saved in the store snapshot) */
 #define desk_pos_set store_img.icon_set
 #define desk_ix store_img.icon_x
@@ -42,8 +42,13 @@ static int store_live_differs(void) {
         const u8 *a = (const u8 *)&ramfs[i], *b = (const u8 *)&store_img.ramfs[i];
         for (unsigned k = 0; k < sizeof(RamFile); k++) if (a[k] != b[k]) return 1;
     }
-    if (!store_streq(store_img.user_name, user_name)) return 1;
-    if (!store_streq(store_img.user_pass, user_pass)) return 1;
+    if (store_img.user_n != user_n || store_img.active_user != active_user) return 1;
+    for (int i = 0; i < user_n; i++) {
+        const u8 *a = (const u8 *)&accounts[i], *b = (const u8 *)&store_img.users[i];
+        for (unsigned k = 0; k < sizeof(UserAccount); k++) if (a[k] != b[k]) return 1;
+    }
+    if (!store_streq(store_img.user_name, cur_user_name)) return 1;
+    if (!store_streq(store_img.user_pass, cur_user_pass)) return 1;
     if (store_img.cur_theme != cur_theme || store_img.ui_wp != ui_wp) return 1;
     if (store_img.dock_n != dock_n) return 1;
     for (int i = 0; i < dock_n; i++) if (store_img.dock_pins[i] != dock_pins[i]) return 1;
@@ -53,8 +58,10 @@ static void store_save_now(void) {
     store_img.magic = STORE_MAGIC; store_img.ver = STORE_VER;
     store_img.ramfs_n = ramfs_n;
     for (int i = 0; i < ramfs_n; i++) store_img.ramfs[i] = ramfs[i];
-    str_copy(store_img.user_name, user_name, (int)sizeof(store_img.user_name));
-    str_copy(store_img.user_pass, user_pass, (int)sizeof(store_img.user_pass));
+    str_copy(store_img.user_name, cur_user_name, (int)sizeof(store_img.user_name));
+    str_copy(store_img.user_pass, cur_user_pass, (int)sizeof(store_img.user_pass));
+    store_img.user_n = user_n; store_img.active_user = active_user;
+    for (int i = 0; i < USER_MAX; i++) store_img.users[i] = accounts[i];
     store_img.cur_theme = cur_theme; store_img.ui_wp = ui_wp;
     store_img.dock_n = dock_n;
     for (int i = 0; i < STORE_DOCK_MAX; i++) store_img.dock_pins[i] = (i < dock_n) ? dock_pins[i] : 0;
@@ -94,8 +101,19 @@ static void store_boot_load(void) {
     }
     ramfs_n = n;
     for (int i = 0; i < n; i++) ramfs[i] = store_img.ramfs[i];
-    str_copy(user_name, store_img.user_name, (int)sizeof(user_name));
-    str_copy(user_pass, store_img.user_pass, (int)sizeof(user_pass));
+    if (store_img.user_n >= 1 && store_img.user_n <= USER_MAX) {
+        user_n = store_img.user_n;
+        for (int i = 0; i < USER_MAX; i++) accounts[i] = store_img.users[i];
+        for (int i = 0; i < user_n; i++) {
+            accounts[i].name[sizeof(accounts[i].name) - 1] = 0;
+            accounts[i].pass[sizeof(accounts[i].pass) - 1] = 0;
+            if (accounts[i].avatar < 0 || accounts[i].avatar >= AVATAR_PRESETS) accounts[i].avatar = 0;
+        }
+        /* fall back to legacy single-account fields if the account array is empty */
+        if (!accounts[0].name[0]) str_copy(accounts[0].name, store_img.user_name[0] ? store_img.user_name : "user", (int)sizeof(accounts[0].name));
+        if (store_img.active_user >= 0 && store_img.active_user < user_n) active_user = store_img.active_user;
+        else active_user = 0;
+    } else accounts_init();
     if (store_img.ui_wp >= 0 && store_img.ui_wp < N_WP) ui_wp = store_img.ui_wp;
     if (store_img.cur_theme >= 0 && store_img.cur_theme < N_THEMES) set_theme(store_img.cur_theme);
     if (cur_theme == THEME_XP) ui_wp = 3;
@@ -240,6 +258,8 @@ static void draw_desktop(void) {
 }
 
 #include "wm.h"
+#include "games.h"
+#include "paint.h"
 
 /* left press on a desktop icon: release quickly = click (two quick clicks open the icon),
  * hold ~420 ms = pick the icon up, a 2px flat ghost frame follows the mouse, drop to reposition. */
@@ -365,7 +385,12 @@ static int desktop_loop(void) {
         if (ms_click_x >= 0) {
             int mx = ms_click_x, my = ms_click_y, btn = ms_click_btn;
             ms_click_x = -1;
-            if (btn & 2) { wm_context_menu(mx, my); store_poll(); }   /* right click: compact context menu */
+            if (btn & 2) {
+                int rslot = wm_win_at(mx, my);
+                if (rslot >= 0 && wm_wins[rslot].used && wm_wins[rslot].app == APP_GAMES && my > wm_wins[rslot].y + 44) {
+                    wm_click(mx, my);              /* right click inside game content: minesweeper flag etc. */
+                } else { wm_context_menu(mx, my); store_poll(); }   /* right click: compact context menu */
+            }
             else if (my >= 36 && my < (int)fb_h - 48 && wm_win_at(mx, my) < 0) {
                 int hit = desk_icon_hit(mx, my);
                 if (hit >= 0) desk_press_icon(hit, mx, my);   /* click/双击/长按拖动 */

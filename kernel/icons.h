@@ -7,9 +7,37 @@
 
 static const char *icon_labels[N_ICONS] = { "终端", "文件", "编辑器", "计算器", "主题", "监视器", "时钟", "系统", "设置", "游戏", "画图" };
 
-/* ---- preset avatars (0..5 normal presets, 6 = root/admin) ---- */
-static void draw_avatar(int av, int cx, int cy, int r) {
+/* ---- avatars: palette shared by the pixel-avatar editor and renderer ---- */
+static const u32 av_pal[16] = {
+    0xF8FAFC, 0x111827, 0x6B7280, 0xEF4444,
+    0xF97316, 0xFACC15, 0x22C55E, 0x14B8A6,
+    0x06B6D4, 0x3B82F6, 0x4F46E5, 0xA855F7,
+    0xEC4899, 0x92400E, 0x84CC16, 0x1E3A8A
+};
+/* preset avatars (0..5 normal presets, 6 = root/admin, 7 = user-drawn 24x24 pixel art) */
+static void draw_avatar_ex(int av, const unsigned char *px, int cx, int cy, int r) {
     if (r < 8) r = 8;
+    if (av == AVATAR_CUSTOM) {
+        g_circle(cx + r / 16 + 1, cy + r / 14 + 2, r, mixc(pal()->w1, 0x000000, 130));
+        g_circle(cx, cy, r, av_pal[0]);
+        int lim = r - 1;
+        if (lim < 2) lim = 2;
+        for (int gy = 0; gy < AVATAR_PIX; gy++)
+            for (int gx = 0; gx < AVATAR_PIX; gx++) {
+                int x0 = cx - r + (gx * 2 * r) / AVATAR_PIX;
+                int x1 = cx - r + ((gx + 1) * 2 * r) / AVATAR_PIX;
+                int y0 = cy - r + (gy * 2 * r) / AVATAR_PIX;
+                int y1 = cy - r + ((gy + 1) * 2 * r) / AVATAR_PIX;
+                int ax = x0 - cx; if (-ax > ax) ax = -ax;
+                int bx = x1 - cx; if (bx > ax) ax = bx; if (-bx > ax) ax = -bx;
+                int ay = y0 - cy; if (-ay > ay) ay = -ay;
+                int by = y1 - cy; if (by > ay) ay = by; if (-by > ay) ay = -by;
+                if (ax * ax + ay * ay > lim * lim) continue;
+                unsigned char ci = px ? (unsigned char)(px[gy * AVATAR_PIX + gx] & 15) : 0;
+                if (x1 > x0 && y1 > y0) g_fill(x0, y0, x1 - x0, y1 - y0, av_pal[ci]);
+            }
+        return;
+    }
     if (av < 0 || av > AVATAR_ROOT) av = 0;
     static const u32 bgs[7] = {
         0x3B82F6, 0xF59E0B, 0x8B5CF6, 0x22C55E, 0xF472B6, 0xFBBF24, 0xCA8A04
@@ -89,6 +117,13 @@ static void draw_avatar(int av, int cx, int cy, int r) {
             for (int cc = 0; cc < 8; cc++) if (bits & (0x80 >> cc)) g_fill(gx + cc * fs, gy + rr * fs, fs, fs, 0xFFFFFF);
         }
     }
+}
+static void draw_avatar(int av, int cx, int cy, int r) { draw_avatar_ex(av, 0, cx, cy, r); }
+static void draw_user_avatar(int idx, int cx, int cy, int r) {
+    if (idx < 0 || idx >= user_n) { draw_avatar(0, cx, cy, r); return; }
+    if (accounts[idx].avatar == AVATAR_CUSTOM)
+        draw_avatar_ex(AVATAR_CUSTOM, accounts[idx].avatar_px, cx, cy, r);
+    else draw_avatar(accounts[idx].avatar, cx, cy, r);
 }
 
 static void ico_tile(int x, int y, int s, u32 c1, u32 c2) {

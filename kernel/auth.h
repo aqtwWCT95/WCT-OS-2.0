@@ -21,18 +21,33 @@ static void auth_field(int x, int y, int w, int h, const char *buf, int n, int m
     }
 }
 
+static void auth_avatar_editor_draw(const Pal *p, int W, int H, const unsigned char *px,
+                                    int sel_col, AvLayout *outL) {
+    int cw = 800, ch = 620, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 6;
+    g_round(cx + 10, cy + 12, cw, ch, 24, mixc(p->w1, 0x000000, 150));
+    g_round(cx - 2, cy - 2, cw + 4, ch + 4, 23, mixc(p->accent, p->panel, 150));
+    g_round(cx, cy, cw, ch, 21, p->panel);
+    g_text(cx + 36, cy + 24, "自绘头像", p->text);
+    g_text(cx + cw - 180, cy + 26, "24 x 24 像素画", p->dim);
+    av_editor_render(p, cx + 36, cy + 64, cw - 72, ch - 90, px, sel_col, outL);
+    g_text_c(W / 2, H - 32, "WCT OS 2.0 - 多用户头像登录 - aqtwWCT95 个人开发者", p->dim);
+}
+
 /* returns UID (0 for root, 1000+idx for normal users) */
 static int login_screen(void) {
     int sel = active_user;
     if (sel < 0 || sel >= user_n) sel = 0;
-    int mode = 0;                       /* 0 = pick user/login, 1 = register */
+    int mode = 0;                       /* 0 = pick user/login, 1 = register, 2 = draw custom avatar */
     int focus = 0;                      /* 0 = password field, 1 = login button */
     char pw[24]; int np = 0; pw[0] = 0;
     char msg[96]; msg[0] = 0; int msg_ok = 0;
     /* registration state */
     char ru[24], rp[24], rp2[24];
     int rnu = 0, rnp = 0, rnp2 = 0, rav = 0, rfocus = 0;
+    unsigned char reg_px[AVATAR_PIX * AVATAR_PIX];
+    int rsel_col = 1;
     char rmsg[96]; rmsg[0] = 0;
+    avatar_px_default(reg_px);
     ru[0] = rp[0] = rp2[0] = 0;
     ms_enabled = 1;
     for (;;) {
@@ -69,7 +84,6 @@ static int login_screen(void) {
                 int col = i % 3, row = i / 3;
                 int tx = lx + col * (tw + gap), ty = ly + 28 + row * (th + gap);
                 int is_root = (i == user_n);
-                int av = is_root ? AVATAR_ROOT : accounts[i].avatar;
                 const char *nm = is_root ? "root" : accounts[i].name;
                 if (i == sel) {
                     g_round(tx, ty, tw, th, 14, p->accent);
@@ -78,7 +92,8 @@ static int login_screen(void) {
                     g_round(tx, ty, tw, th, 14, mixc(p->accent, p->panel, 150));
                     g_round(tx + 1, ty + 1, tw - 2, th - 2, 13, mixc(p->panel, p->w1, 150));
                 }
-                draw_avatar(av, tx + tw / 2, ty + 32, 23);
+                if (is_root) draw_avatar(AVATAR_ROOT, tx + tw / 2, ty + 32, 23);
+                else draw_user_avatar(i, tx + tw / 2, ty + 32, 23);
                 int nl = (int)strlen_k(nm); if (nl > 12) nl = 12;
                 char lab[16]; int k; for (k = 0; k < nl; k++) lab[k] = nm[k]; lab[k] = 0;
                 g_text_c(tx + tw / 2, ty + 62, lab, i == sel ? 0xFFFFFF : p->text);
@@ -92,13 +107,13 @@ static int login_screen(void) {
 
             /* right: selected account */
             int is_root = (sel == user_n);
-            int av = is_root ? AVATAR_ROOT : accounts[sel].avatar;
             const char *nm = is_root ? "root" : accounts[sel].name;
             int has_pw = is_root || accounts[sel].pass[0] != 0;
             int ax = cx + 674, ay = cy + 168;
             g_circle(ax, ay, 67, mixc(p->accent, p->panel, 120));
             g_circle(ax, ay, 63, p->panel);
-            draw_avatar(av, ax, ay, 55);
+            if (is_root) draw_avatar(AVATAR_ROOT, ax, ay, 55);
+            else draw_user_avatar(sel, ax, ay, 55);
             g_text_c(ax, ay + 82, nm, p->text);
             g_text_c(ax, ay + 104, is_root ? "系统管理员 - 管理员账户" : "普通用户 - 欢迎回来", p->dim);
 
@@ -115,7 +130,7 @@ static int login_screen(void) {
                      "方向键/Tab 切换用户 | 输入密码后按 Enter 登录 | root 默认密码 root | 注册账户会保存到磁盘",
                      p->dim);
             g_text_c(W / 2, H - 32, "WCT OS 2.0 - 多用户头像登录 - aqtwWCT95 个人开发者", p->dim);
-        } else {
+        } else if (mode == 1) {
             /* registration card */
             int cw = 620, ch = 570, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 6;
             int fx = cx + 70, fw = 480;
@@ -127,18 +142,24 @@ static int login_screen(void) {
             g_text(cx + 54, cy + 42, "注册新用户", p->text);
             g_text(cx + cw - 200, cy + 42, "创建本地账户", p->dim);
 
-            g_text(cx + 54, cy + 84, "选择头像", p->dim);
-            int aw = 6 * 56 + 5 * 10, ax0 = cx + (cw - aw) / 2;
-            for (int i = 0; i < AVATAR_PRESETS; i++) {
+            g_text(cx + 54, cy + 84, "选择头像（最后一个可自绘）", p->dim);
+            int nav = AVATAR_PRESETS + 1;
+            int aw = nav * 66 - 10, ax0 = cx + (cw - aw) / 2;
+            for (int i = 0; i < nav; i++) {
                 int acx = ax0 + i * 66 + 28, acy = cy + 150;
-                if (i == rav) {
+                int is_sel = (i == AVATAR_PRESETS) ? (rav == AVATAR_CUSTOM) : (rav == i);
+                if (is_sel) {
                     g_circle(acx, acy, 30, p->accent);
                     g_circle(acx, acy, 27, 0xFFFFFF);
                 } else {
                     g_circle(acx, acy, 29, mixc(p->accent, p->panel, 150));
                     g_circle(acx, acy, 26, p->panel);
                 }
-                draw_avatar(i, acx, acy, 23);
+                if (i == AVATAR_PRESETS) {
+                    draw_avatar_ex(AVATAR_CUSTOM, reg_px, acx, acy, 23);
+                    g_circle(acx + 19, acy + 19, 9, p->accent);
+                    g_text_c(acx + 19, acy + 11, "+", 0xFFFFFF);
+                } else draw_avatar(i, acx, acy, 23);
             }
             g_text(fx, uy - 20, "用户名（字母/数字/下划线，2-20 位）", p->dim);
             auth_field(fx, uy, fw, 40, ru, rnu, 0, rfocus == 0, "输入新用户名", p);
@@ -155,6 +176,9 @@ static int login_screen(void) {
             g_text_c(bx2 + bw / 2, by + 13, "返回登录", p->text);
             g_text_c(cx + cw / 2, cy + ch - 28, "Tab / 上下键切换输入框 | Enter 下一步 | Esc 返回登录", p->dim);
             g_text_c(W / 2, H - 32, "WCT OS 2.0 - 多用户头像登录 - aqtwWCT95 个人开发者", p->dim);
+        } else {
+            /* custom avatar editor card (drawn over the same wallpaper/brand) */
+            auth_avatar_editor_draw(p, W, H, reg_px, rsel_col, 0);
         }
 
         mouse_show();
@@ -182,23 +206,29 @@ static int login_screen(void) {
                     if (mx >= lx && mx < lx + 384 && my >= rb_y && my < rb_y + 42) {
                         if (user_n < USER_MAX) {
                             mode = 1; rnu = rnp = rnp2 = 0; ru[0] = rp[0] = rp2[0] = 0;
-                            rav = 0; rfocus = 0; rmsg[0] = 0; changed = 1;
+                            rav = 0; rfocus = 0; rmsg[0] = 0;
+                            avatar_px_default(reg_px); rsel_col = 1; changed = 1;
                         }
                         break;
                     }
                     int px = cx + 496, pw_ = 356, py = cy + 330, by = cy + 398;
                     if (mx >= px && mx < px + pw_ && my >= py && my < py + 44) { focus = 0; changed = 1; break; }
                     if (mx >= px && mx < px + pw_ && my >= by && my < by + 44) { submit = 1; break; }
-                } else {
+                } else if (mode == 1) {
                     int cw = 620, ch = 570, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 6;
                     int fx = cx + 70, fw = 480;
                     int uy = cy + 218, py = cy + 286, cy2 = cy + 354;
-                    int aw = 6 * 56 + 5 * 10, ax0 = cx + (cw - aw) / 2;
+                    int nav = AVATAR_PRESETS + 1;
+                    int aw = nav * 66 - 10, ax0 = cx + (cw - aw) / 2;
                     int hit_av = 0;
-                    for (int i = 0; i < AVATAR_PRESETS; i++) {
+                    for (int i = 0; i < nav; i++) {
                         int acx = ax0 + i * 66 + 28, acy = cy + 150;
                         int dx = mx - acx, dy = my - acy;
-                        if (dx * dx + dy * dy <= 30 * 30) { rav = i; hit_av = 1; changed = 1; break; }
+                        if (dx * dx + dy * dy <= 31 * 31) {
+                            if (i == AVATAR_PRESETS) { mode = 2; rmsg[0] = 0; }
+                            else rav = i;
+                            hit_av = 1; changed = 1; break;
+                        }
                     }
                     if (hit_av) break;
                     if (mx >= fx && mx < fx + fw && my >= uy && my < uy + 40) { rfocus = 0; changed = 1; break; }
@@ -208,6 +238,44 @@ static int login_screen(void) {
                     if (mx >= bx1 && mx < bx1 + bw && my >= by && my < by + 42) { do_reg = 1; break; }
                     if (mx >= bx2 && mx < bx2 + bw && my >= by && my < by + 42) {
                         mode = 0; rmsg[0] = 0; msg[0] = 0; changed = 1; break;
+                    }
+                } else {
+                    /* custom avatar editor */
+                    int cw = 800, ch = 620, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 6;
+                    AvLayout L;
+                    av_layout(cx + 36, cy + 64, cw - 72, ch - 90, 20, &L);
+                    if (mx >= L.save_x && mx < L.save_x + L.save_w && my >= L.save_y && my < L.save_y + L.save_h) {
+                        rav = AVATAR_CUSTOM; mode = 1; rmsg[0] = 0; changed = 1; break;
+                    }
+                    if (mx >= L.cancel_x && mx < L.cancel_x + L.cancel_w && my >= L.cancel_y && my < L.cancel_y + L.cancel_h) {
+                        mode = 1; changed = 1; break;
+                    }
+                    if (mx >= L.clear_x && mx < L.clear_x + L.clear_w && my >= L.clear_y && my < L.clear_y + L.clear_h) {
+                        for (int k = 0; k < AVATAR_PIX * AVATAR_PIX; k++) reg_px[k] = 0;
+                        changed = 1; break;
+                    }
+                    int pi = av_hit_pal(&L, mx, my);
+                    if (pi >= 0) { rsel_col = pi; changed = 1; break; }
+                    int gx, gy;
+                    if (av_hit_grid(&L, mx, my, &gx, &gy)) {
+                        av_px_cell(reg_px, gx, gy, rsel_col);
+                        int lx = gx, ly = gy;
+                        ms_click_x = -1;
+                        for (;;) {
+                            input_poll();
+                            int ngx, ngy;
+                            if (av_hit_grid(&L, ms_x, ms_y, &ngx, &ngy) && (ngx != lx || ngy != ly)) {
+                                av_px_line(reg_px, lx, ly, ngx, ngy, rsel_col);
+                                lx = ngx; ly = ngy;
+                                mouse_hide();
+                                auth_avatar_editor_draw(p, W, H, reg_px, rsel_col, &L);
+                                mouse_show();
+                            }
+                            if (!(ms_btn & 1)) break;
+                            __asm__ volatile("pause");
+                        }
+                        ms_click_x = -1;
+                        changed = 1; break;
                     }
                 }
             }
@@ -230,7 +298,7 @@ static int login_screen(void) {
                         msg[0] = 0; focus = 0; changed = 1; break;
                     }
                     continue;
-                } else {
+                } else if (mode == 1) {
                     if (c == 27) { mode = 0; rmsg[0] = 0; changed = 1; break; }
                     if (c == '\t' || c == K_DOWN) { rfocus = (rfocus + 1) % 3; rmsg[0] = 0; changed = 1; break; }
                     if (c == K_UP) { rfocus = (rfocus + 2) % 3; rmsg[0] = 0; changed = 1; break; }
@@ -250,6 +318,18 @@ static int login_screen(void) {
                         else { if (rnp2 < 20) { rp2[rnp2++] = (char)c; rp2[rnp2] = 0; } }
                         rmsg[0] = 0; changed = 1; break;
                     }
+                    continue;
+                } else {
+                    /* custom avatar editor keys */
+                    if (c == 27) { mode = 1; changed = 1; break; }
+                    if (c == 's' || c == 'S') { rav = AVATAR_CUSTOM; mode = 1; rmsg[0] = 0; changed = 1; break; }
+                    if (c == 'c' || c == 'C') {
+                        for (int k = 0; k < AVATAR_PIX * AVATAR_PIX; k++) reg_px[k] = 0;
+                        changed = 1; break;
+                    }
+                    if (c >= '0' && c <= '9') { rsel_col = c - '0'; changed = 1; break; }
+                    if (c >= 'a' && c <= 'f') { rsel_col = 10 + (c - 'a'); changed = 1; break; }
+                    if (c >= 'A' && c <= 'F') { rsel_col = 10 + (c - 'A'); changed = 1; break; }
                     continue;
                 }
             }
@@ -278,7 +358,7 @@ static int login_screen(void) {
             else if (strcmp_k(rp, rp2) != 0) str_copy(rmsg, "两次输入的密码不一致", sizeof(rmsg));
             else if (user_n >= USER_MAX) str_copy(rmsg, "用户数已满（最多 8 个）", sizeof(rmsg));
             else {
-                int idx = account_add(ru, rp, rav);
+                int idx = account_add(ru, rp, rav, reg_px);
                 if (idx < 0) str_copy(rmsg, "创建账户失败，请重试", sizeof(rmsg));
                 else {
                     sel = idx; np = 0; pw[0] = 0; focus = 0;

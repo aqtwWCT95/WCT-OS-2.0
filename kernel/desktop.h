@@ -7,6 +7,7 @@
 #include "wallpaper.h"
 #include "icons.h"
 #include "widgets.h"
+#include "avatar_edit.h"
 #include "terminal_gui.h"
 #include "apps.h"
 #include "settings.h"
@@ -67,7 +68,7 @@ static void store_save_now(void) {
     for (int i = 0; i < STORE_DOCK_MAX; i++) store_img.dock_pins[i] = (i < dock_n) ? dock_pins[i] : 0;
     store_img.csum = store_csum(&store_img);
     int nsec = STORE_SECTORS;
-    if (store_mounted && nsec <= 40) {
+    if (store_mounted && nsec <= STORE_SECTORS_MAX) {
         memcpy(store_io, &store_img, sizeof(StoreImg));
         for (int i = (int)sizeof(StoreImg); i < nsec * 512; i++) store_io[i] = 0;
         dk_write(dk_store_dev, dk_store_lba, (u32)nsec, store_io);
@@ -86,7 +87,7 @@ static void store_boot_load(void) {
     store_mounted = dk_store_ok;
     if (!store_mounted) return;
     int nsec = STORE_SECTORS;
-    if (nsec > 40) { store_mounted = 0; return; }
+    if (nsec > STORE_SECTORS_MAX) { store_mounted = 0; return; }
     if (!dk_read(dk_store_dev, dk_store_lba, (u32)nsec, store_io)) { store_mounted = 0; return; }
     memcpy(&store_img, store_io, sizeof(StoreImg));
     if (store_img.magic != STORE_MAGIC || store_img.ver != STORE_VER) return;
@@ -107,7 +108,10 @@ static void store_boot_load(void) {
         for (int i = 0; i < user_n; i++) {
             accounts[i].name[sizeof(accounts[i].name) - 1] = 0;
             accounts[i].pass[sizeof(accounts[i].pass) - 1] = 0;
-            if (accounts[i].avatar < 0 || accounts[i].avatar >= AVATAR_PRESETS) accounts[i].avatar = 0;
+            if (!((accounts[i].avatar >= 0 && accounts[i].avatar < AVATAR_PRESETS) || accounts[i].avatar == AVATAR_CUSTOM))
+                accounts[i].avatar = 0;
+            for (int k = 0; k < AVATAR_PIX * AVATAR_PIX; k++)
+                if (accounts[i].avatar_px[k] > 15) accounts[i].avatar_px[k] = 0;
         }
         /* fall back to legacy single-account fields if the account array is empty */
         if (!accounts[0].name[0]) str_copy(accounts[0].name, store_img.user_name[0] ? store_img.user_name : "user", (int)sizeof(accounts[0].name));

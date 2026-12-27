@@ -11,11 +11,14 @@
 #define USER_MAX 8
 #define AVATAR_PRESETS 6
 #define AVATAR_ROOT 6
+#define AVATAR_CUSTOM 7
+#define AVATAR_PIX 24
 
 typedef struct {
     char name[24];
     char pass[24];
-    int avatar;
+    int avatar;                       /* 0..5 preset, 6 root, 7 user-drawn pixel avatar */
+    unsigned char avatar_px[AVATAR_PIX * AVATAR_PIX];   /* palette index 0..15, row-major */
 } UserAccount;
 
 typedef struct {
@@ -71,18 +74,39 @@ static int uname_valid(const char *n) {
     }
     return 1;
 }
-static int account_add(const char *name, const char *pass, int avatar) {
+static void avatar_px_default(unsigned char *px) {
+    int i;
+    if (!px) return;
+    for (i = 0; i < AVATAR_PIX * AVATAR_PIX; i++) px[i] = 0;
+    for (int y = 0; y < AVATAR_PIX; y++)
+        for (int x = 0; x < AVATAR_PIX; x++) {
+            int dx = x - 11, dy = y - 11;
+            if (dx * dx + dy * dy <= 76) px[y * AVATAR_PIX + x] = 5;      /* yellow face */
+        }
+    int eyes[4][2] = { {8, 9}, {9, 9}, {14, 9}, {15, 9} };
+    for (i = 0; i < 4; i++) px[eyes[i][1] * AVATAR_PIX + eyes[i][0]] = 1;
+    for (int x = 8; x <= 15; x++) px[14 * AVATAR_PIX + x] = 13;
+    px[13 * AVATAR_PIX + 7] = 13; px[13 * AVATAR_PIX + 16] = 13;
+    px[12 * AVATAR_PIX + 7] = 13; px[12 * AVATAR_PIX + 16] = 13;
+}
+static int account_add(const char *name, const char *pass, int avatar, const unsigned char *px) {
     if (user_n >= USER_MAX || !uname_valid(name)) return -1;
     if (accounts_find(name, -1) >= 0) return -1;
     int i = user_n++;
     str_copy(accounts[i].name, name, (int)sizeof(accounts[i].name));
     str_copy(accounts[i].pass, pass ? pass : "", (int)sizeof(accounts[i].pass));
-    if (avatar < 0 || avatar >= AVATAR_PRESETS) avatar = 0;
+    if (!(avatar >= 0 && avatar < AVATAR_PRESETS) && avatar != AVATAR_CUSTOM) avatar = 0;
     accounts[i].avatar = avatar;
+    if (px) {
+        for (int k = 0; k < AVATAR_PIX * AVATAR_PIX; k++) accounts[i].avatar_px[k] = (unsigned char)(px[k] & 15);
+    } else avatar_px_default(accounts[i].avatar_px);
     return i;
 }
 static void accounts_init(void) {
-    for (int i = 0; i < USER_MAX; i++) { accounts[i].name[0] = 0; accounts[i].pass[0] = 0; accounts[i].avatar = 0; }
+    for (int i = 0; i < USER_MAX; i++) {
+        accounts[i].name[0] = 0; accounts[i].pass[0] = 0; accounts[i].avatar = 0;
+        avatar_px_default(accounts[i].avatar_px);
+    }
     user_n = 1; active_user = 0;
     str_copy(accounts[0].name, "user", (int)sizeof(accounts[0].name));
     accounts[0].pass[0] = 0;            /* default user is passwordless: boot goes straight to desktop */

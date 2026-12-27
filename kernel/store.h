@@ -7,7 +7,8 @@
 #include "disk.h"
 
 #define STORE_MAGIC 0x32545357u   /* "WST2" */
-#define STORE_VER   4u
+#define STORE_VER   5u
+#define STORE_SECTORS_MAX 48
 #define STORE_ICON_MAX 48
 #define STORE_DOCK_MAX 12
 
@@ -28,7 +29,7 @@ typedef struct {
 } StoreImg;
 
 static StoreImg store_img;
-static u8 store_io[40 * 512] __attribute__((aligned(16)));   /* sector-padded staging buffer (StoreImg ~17.8KB) */
+static u8 store_io[STORE_SECTORS_MAX * 512] __attribute__((aligned(16)));   /* sector-padded staging buffer (StoreImg ~22.4KB) */
 static int store_mounted;
 static int store_dirty;
 #define STORE_SECTORS ((int)((sizeof(StoreImg) + 511) / 512))

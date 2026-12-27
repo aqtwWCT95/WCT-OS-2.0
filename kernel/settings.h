@@ -1,5 +1,6 @@
-/* WCT-OS 2.0 Settings app: account (change username / password), appearance (theme / wallpaper),
- * session (lock / logout). Works inside the multi-window manager (coroutine app) and standalone. */
+/* WCT-OS 2.0 Settings app: account (change username / password / preset or custom drawn avatar),
+ * appearance (theme / wallpaper), session (lock / logout). Works inside the multi-window manager
+ * (coroutine app) and standalone. */
 #ifndef WCT_SETTINGS_H
 #define WCT_SETTINGS_H
 
@@ -32,11 +33,14 @@ static void st_field(const Pal *p, const char *text, int len, int mask, int x, i
 }
 
 static void app_settings(void) {
-    int mode = 0;              /* 0 main, 1 edit username, 2 change password */
-    int focus = 0;             /* focused main button 0..7 */
+    int mode = 0;              /* 0 main, 1 edit username, 2 change password, 3 draw custom avatar */
+    int focus = 0;             /* focused main button id 0..9 */
     int fld = 0;               /* focused password field 0..2 */
     char f1[24], f2[24], f3[24]; int n1 = 0, n2 = 0, n3 = 0;
     f1[0] = f2[0] = f3[0] = 0;
+    unsigned char ed_px[AVATAR_PIX * AVATAR_PIX];
+    int ed_col = 1;
+    avatar_px_default(ed_px);
     char msg[110]; msg[0] = 0; int msg_ok = 0;
     if (!wm_active) { win_x = 146; win_y = 92; win_w = 720; win_h = 560; }
     int tp = proc_app_start("settings", "系统设置 (账户/密码/外观)", 64);
@@ -46,7 +50,8 @@ static void app_settings(void) {
         int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         for (int i = 0; i < 12; i++) st_set(i, -1, -1, -1, -1);
         char title[64];
-        app_title_cat(title, 64, "设置 - 系统设置", "");
+        if (mode == 3) app_title_cat(title, 64, "设置 - 自绘头像", "");
+        else app_title_cat(title, 64, "设置 - 系统设置", "");
         mouse_hide();
         ui_window(wx, wy, ww, wh, title, &bx, &by);
         if (mode == 0) {
@@ -54,15 +59,18 @@ static void app_settings(void) {
             g_text(bx, y, "账户与安全", p->accent);
             g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 30;
             g_circle(bx + 26, y + 16, 25, mixc(p->accent, p->panel, 120));
-            draw_avatar(accounts[active_user].avatar, bx + 26, y + 16, 21);
+            draw_user_avatar(active_user, bx + 26, y + 16, 21);
             g_text(bx + 64, y + 8, "当前用户", p->dim); g_text(bx + 136, y + 8, cur_user_name, p->text);
             g_text(bx + 252, y + 8, "uid=", p->dim);
             { char nb[12]; itoa_k(cur_uid, nb); g_text(bx + 252 + 32, y + 8, nb, p->text);
               g_text(bx + 252 + 32 + g_len(nb) * 8 + 8, y + 8, cur_uid == 0 ? "管理员 (root)" : "普通用户", p->dim); }
             y += 46;
-            st_button(p, 0, "修改用户名", bx, y, 176, 36, focus == 0);
-            st_button(p, 1, "修改密码", bx + 190, y, 176, 36, focus == 1);
-            st_button(p, 8, "更换头像", bx + 380, y, 176, 36, focus == 8);
+            int bw = (ww - 76 - 3 * 8) / 4;
+            if (bw < 100) bw = 100;
+            st_button(p, 0, "修改用户名", bx, y, bw, 36, focus == 0);
+            st_button(p, 1, "修改密码", bx + (bw + 8), y, bw, 36, focus == 1);
+            st_button(p, 8, "更换头像", bx + 2 * (bw + 8), y, bw, 36, focus == 8);
+            st_button(p, 9, "自绘头像", bx + 3 * (bw + 8), y, bw, 36, focus == 9);
             y += 48;
             if (msg[0]) { g_text(bx, y, msg, msg_ok ? p->ok : p->warn); y += 22; }
             y += 10;
@@ -96,7 +104,7 @@ static void app_settings(void) {
             st_button(p, 9, "取消", bx + 180, y + 8, 160, 36, 0);
             g_text(bx, y + 64, "修改后：提示符、桌面顶栏、登录界面、窗口标题立即使用新用户名", p->dim);
             ui_hint(bx, wy + wh - 32, "输入 Backspace  Enter 保存  Esc 取消");
-        } else {
+        } else if (mode == 2) {
             int y = by + 4;
             g_text(bx, y, "修改密码（普通用户 ", p->text); g_text(bx + 184, y, cur_user_name, p->accent2); g_text(bx + 184 + g_len(cur_user_name) * 8, y, "）", p->text);
             g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 34;
@@ -111,6 +119,11 @@ static void app_settings(void) {
             st_button(p, 9, "取消", bx + 190, y + 6, 160, 36, 0);
             g_text(bx, y + 62, "设置密码后开机需登录；写入磁盘 WCTSTORE 分区后重启仍然生效", p->dim);
             ui_hint(bx, wy + wh - 32, "Tab 切换输入框  Enter 下一步/保存  Esc 取消");
+        } else {
+            /* custom 24x24 pixel avatar editor */
+            int eaw = ww - 56, eah = wh - 90;
+            AvLayout edL;
+            av_editor_render(p, bx, by, eaw, eah, ed_px, ed_col, &edL);
         }
         mouse_show();
         int c = ui_get_event();
@@ -119,6 +132,52 @@ static void app_settings(void) {
         if (c == EV_CLICK) {
             int mx = ui_click_x, my = ui_click_y;
             if (ui_close_hit(mx, my)) { if (mode == 0) done = 1; else { mode = 0; msg[0] = 0; } continue; }
+            if (mode == 3) {
+                int eaw = ww - 56, eah = wh - 90;
+                AvLayout L;
+                av_layout(bx, by, eaw, eah, 20, &L);
+                if (mx >= L.save_x && mx < L.save_x + L.save_w && my >= L.save_y && my < L.save_y + L.save_h) {
+                    accounts[active_user].avatar = AVATAR_CUSTOM;
+                    for (int k = 0; k < AVATAR_PIX * AVATAR_PIX; k++) accounts[active_user].avatar_px[k] = (unsigned char)(ed_px[k] & 15);
+                    store_dirty = 1; store_poll();
+                    mode = 0; msg_ok = 1;
+                    str_copy(msg, "自绘头像已应用（登录界面与桌面同步生效）", sizeof(msg));
+                    continue;
+                }
+                if (mx >= L.cancel_x && mx < L.cancel_x + L.cancel_w && my >= L.cancel_y && my < L.cancel_y + L.cancel_h) {
+                    mode = 0; msg[0] = 0; continue;
+                }
+                if (mx >= L.clear_x && mx < L.clear_x + L.clear_w && my >= L.clear_y && my < L.clear_y + L.clear_h) {
+                    for (int k = 0; k < AVATAR_PIX * AVATAR_PIX; k++) ed_px[k] = 0;
+                    continue;
+                }
+                int pi = av_hit_pal(&L, mx, my);
+                if (pi >= 0) { ed_col = pi; continue; }
+                int gx, gy;
+                if (av_hit_grid(&L, mx, my, &gx, &gy)) {
+                    av_px_cell(ed_px, gx, gy, ed_col);
+                    int lx = gx, ly = gy;
+                    ms_click_x = -1;
+                    for (;;) {
+                        input_poll();
+                        int ngx, ngy;
+                        if (av_hit_grid(&L, ms_x, ms_y, &ngx, &ngy) && (ngx != lx || ngy != ly)) {
+                            av_px_line(ed_px, lx, ly, ngx, ngy, ed_col);
+                            lx = ngx; ly = ngy;
+                            mouse_hide();
+                            ui_window(wx, wy, ww, wh, title, &bx, &by);
+                            av_editor_render(p, bx, by, eaw, eah, ed_px, ed_col, 0);
+                            wm_live_flush();
+                        }
+                        if (!(ms_btn & 1)) break;
+                        __asm__ volatile("pause");
+                    }
+                    ms_click_x = -1;
+                    wm_live_restore();
+                    continue;
+                }
+                continue;
+            }
             if (mode == 1 || mode == 2) {
                 if (st_hit(8, mx, my)) act = 8;
                 else if (st_hit(9, mx, my)) act = 9;
@@ -128,12 +187,12 @@ static void app_settings(void) {
                 }
                 continue;
             }
-            for (int i = 0; i < 9; i++) if (st_hit(i, mx, my)) { focus = i; act = i; break; }
+            for (int i = 0; i < 10; i++) if (st_hit(i, mx, my)) { focus = i; act = i; break; }
             if (act < 0) continue;
         } else if (mode == 0) {
             if (c == 27) { done = 1; continue; }
-            if (c == K_UP || c == K_LEFT) { focus = (focus + 8) % 9; continue; }
-            if (c == K_DOWN || c == K_RIGHT) { focus = (focus + 1) % 9; continue; }
+            if (c == K_UP || c == K_LEFT) { focus = (focus + 9) % 10; continue; }
+            if (c == K_DOWN || c == K_RIGHT) { focus = (focus + 1) % 10; continue; }
             if (c == '\n' || c == '\r' || c == ' ') { act = focus; }
             else continue;
         } else if (mode == 1) {
@@ -142,6 +201,24 @@ static void app_settings(void) {
             if (c == '\n' || c == '\r') { act = 8; }
             else if (c >= 32 && c <= 126 && n1 < 20) { f1[n1++] = (char)c; f1[n1] = 0; continue; }
             else continue;
+        } else if (mode == 3) {
+            if (c == 27) { mode = 0; msg[0] = 0; continue; }
+            if (c == 's' || c == 'S') {
+                accounts[active_user].avatar = AVATAR_CUSTOM;
+                for (int k = 0; k < AVATAR_PIX * AVATAR_PIX; k++) accounts[active_user].avatar_px[k] = (unsigned char)(ed_px[k] & 15);
+                store_dirty = 1; store_poll();
+                mode = 0; msg_ok = 1;
+                str_copy(msg, "自绘头像已应用（登录界面与桌面同步生效）", sizeof(msg));
+                continue;
+            }
+            if (c == 'c' || c == 'C') {
+                for (int k = 0; k < AVATAR_PIX * AVATAR_PIX; k++) ed_px[k] = 0;
+                continue;
+            }
+            if (c >= '0' && c <= '9') { ed_col = c - '0'; continue; }
+            if (c >= 'a' && c <= 'f') { ed_col = 10 + (c - 'a'); continue; }
+            if (c >= 'A' && c <= 'F') { ed_col = 10 + (c - 'A'); continue; }
+            continue;
         } else {
             if (c == 27) { mode = 0; msg[0] = 0; continue; }
             if (c == '\t' || c == K_DOWN || c == K_UP) { fld = (fld + (c == K_UP ? 2 : 1)) % 3; continue; }
@@ -162,7 +239,10 @@ static void app_settings(void) {
         }
         if (act < 0 || act > 9) continue;
         if (mode == 0 && act == 8) {
-            accounts[active_user].avatar = (accounts[active_user].avatar + 1) % AVATAR_PRESETS;
+            int av = accounts[active_user].avatar;
+            if (av == AVATAR_CUSTOM || av >= AVATAR_PRESETS - 1) av = 0;
+            else av++;
+            accounts[active_user].avatar = av;
             store_dirty = 1;
             msg_ok = 1; str_copy(msg, "头像已更换（登录界面与桌面同步生效）", sizeof(msg));
         }
@@ -179,7 +259,12 @@ static void app_settings(void) {
         else if (act == 4) { wp_cycle(-1); }
         else if (act == 5) { wp_cycle(1); }
         else if (act == 6 || act == 7) { store_sync(); mode_request = 3; done = 1; }
-        else if (act == 9) { mode = 0; msg[0] = 0; }
+        else if (act == 9) {
+            if (mode == 0) {
+                mode = 3; ed_col = 1; msg[0] = 0;
+                for (int k = 0; k < AVATAR_PIX * AVATAR_PIX; k++) ed_px[k] = accounts[active_user].avatar_px[k];
+            } else { mode = 0; msg[0] = 0; }
+        }
         else if (act == 8) {
             if (mode == 1) {
                 if (!uname_valid(f1)) { msg_ok = 0; str_copy(msg, "名称无效：需 2-20 位字母/数字/_/-，且不能为 root", sizeof(msg)); }
@@ -203,7 +288,7 @@ static void app_settings(void) {
                 }
             }
         }
-        if (act >= 2 && act <= 8) store_poll();   /* theme / wallpaper / account changes -> save */
+        if (act >= 2 && act <= 9) store_poll();   /* theme / wallpaper / account changes -> save */
     }
     proc_app_end(tp);
     ui_close_reset(); ui_drag_reset();

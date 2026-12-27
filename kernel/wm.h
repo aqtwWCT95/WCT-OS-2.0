@@ -298,7 +298,7 @@ static int wm_min_h(int app) {
     case APP_MONITOR:  return 420;
     case APP_CLOCK:    return 400;
     case APP_SYSTEM:   return 520;
-    case APP_SETTINGS: return 440;
+    case APP_SETTINGS: return 520;
     case APP_HELP:     return 520;
     case APP_GAMES:    return 500;
     case APP_PAINT:    return 500;
@@ -475,6 +475,26 @@ static void wm_draw_dock(int W, int H, int xp, const Pal *p) {
 static void wm_draw_taskbar(void) {
     const Pal *p = pal();
     wm_draw_dock((int)fb_w, (int)fb_h, ui_is_xp(), p);
+}
+/* repaint the focused window straight to the screen while an app is in a mouse-drag loop */
+static void wm_live_flush(void) {
+    if (!wm_active || wm_cur < 0 || !wm_wins[wm_cur].used) return;
+    Win *w = &wm_wins[wm_cur];
+    rt_clear();
+    mouse_hide();
+    ms_enabled = 1;
+    wm_blit(w);
+    wm_draw_taskbar();
+    mouse_show();
+    rt_set(w->buf, w->x - WM_PAD, w->y - WM_PAD, w->w + 2 * WM_PAD, w->h + 2 * WM_PAD);
+    ms_enabled = 0;
+}
+static void wm_live_restore(void) {
+    if (!wm_active || wm_cur < 0 || !wm_wins[wm_cur].used) return;
+    Win *w = &wm_wins[wm_cur];
+    rt_clear(); mouse_hide(); ms_enabled = 1;
+    rt_set(w->buf, w->x - WM_PAD, w->y - WM_PAD, w->w + 2 * WM_PAD, w->h + 2 * WM_PAD);
+    ms_enabled = 0;
 }
 static void wm_repaint_all(void) {
     if (!ms_cursor_on) ms_enabled = 1;

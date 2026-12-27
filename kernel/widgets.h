@@ -62,6 +62,8 @@ static void ui_window(int x, int y, int w, int h, const char *title, int *bx, in
     *bx = x + 28; *by = y + 62;
 }
 static void ui_hint(int x, int y, const char *s) { g_text(x, y, s, pal()->dim); }
+static void wm_live_flush(void);   /* defined in wm.h: redraw focused window immediately during drag painting */
+static void wm_live_restore(void); /* defined in wm.h: restore offscreen target after a live drag loop */
 
 /* draw text (CR/LF aware, wrapped, UTF-8) clipped into a box; returns next y */
 static int draw_text_box(int x, int y, int maxw, int maxh, const char *s, int len, u32 fg) {

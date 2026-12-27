@@ -249,7 +249,7 @@ gdt64_desc:
 .section .bss
 .align 16
 stack64:
-    .skip 65536
+    .skip 262144
 stack_top64:
 stack32:
     .skip 16384

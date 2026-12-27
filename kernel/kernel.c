@@ -343,7 +343,7 @@ static const char kbd_upper[0x3A] = {
     0, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~', 0, '|',
     'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' '
 };
-static int kbd_shift;
+static int kbd_shift, kbd_ctrl;
 static int kbd_wait_in(void) { for (int i = 0; i < 200000; i++) if (!(inb(0x64) & 2)) return 1; return 0; }
 static int kbd_wait_out(void) { for (int i = 0; i < 200000; i++) if (inb(0x64) & 1) return 1; return 0; }
 static void kbd_init(void) {
@@ -408,12 +408,18 @@ static void kbd_byte(u8 sc) {
     }
     if (sc == 0x2A || sc == 0x36) { kbd_shift = 1; return; }
     if (sc == 0xAA || sc == 0xB6) { kbd_shift = 0; return; }
+    if (sc == 0x1D) { kbd_ctrl = 1; return; }
+    if (sc == 0x9D) { kbd_ctrl = 0; return; }
     if (sc & 0x80) return;
     if (sc == 0x3B) { keyq_push(K_F1); return; }
     if (sc == 0x3C) { keyq_push(K_F2); return; }
-    if (sc == 0x1D || sc == 0x38) return; /* ctrl/alt */
+    if (sc == 0x38) return; /* alt */
     if (sc < 0x3A) {
         char c = kbd_shift ? kbd_upper[sc] : kbd_lower[sc];
+        if (kbd_ctrl) {
+            if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 1);
+            else if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 1);
+        }
         if (c) keyq_push((unsigned char)c);
     }
 }
@@ -478,7 +484,8 @@ static u64 mb_mem_total_kb;
 /* ---------- modular OS parts ---------- */
 #include "palette.h"   /* true-color UI palettes per theme */
 #include "shell.h"     /* wctsh: commands, completion, history, calc */
-#include "desktop.h"   /* wallpaper, icons, windows, 8 GUI apps */
+#include "desktop.h"   /* wallpaper, icons, windows, GUI apps */
+#include "mp/mp_port.inc" /* embedded MicroPython runtime (mpy command) */
 
 /* Force classic 80x25 VGA text mode (works after firmware/GRUB left GOP graphics) */
 static void vga_mode3(void) {

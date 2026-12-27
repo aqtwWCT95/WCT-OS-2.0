@@ -138,6 +138,17 @@ static void ramfs_init(void) {
         "用户：默认 wct95，输入 sudo su 提权为 root，exit 返回。\r\n", 0);
     ramfs_puts_child(0, "hello.txt", "Hello from WCT OS 2.0 ramfs!\r\n", 1000);
     ramfs_puts_child(0, "note.txt", "WCT OS 2.0 记事本\r\n在这里输入文字，F2 保存。\r\n", 1000);
+    ramfs_puts_child(0, "hello.py",
+        "# WCT OS 2.0 embedded MicroPython demo\r\n"
+        "def fib(n):\r\n"
+        "    a, b = 0, 1\r\n"
+        "    for _ in range(n):\r\n"
+        "        print(a, end=' ')\r\n"
+        "        a, b = b, a + b\r\n"
+        "    print()\r\n"
+        "print('Hello from MicroPython on WCT OS 2.0!')\r\n"
+        "print('中文输出测试：你好，WCT OS 2.0！')\r\n"
+        "fib(10)\r\n", 1000);
 }
 
 #endif

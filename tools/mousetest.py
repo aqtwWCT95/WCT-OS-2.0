@@ -82,6 +82,10 @@ def main(args):
         send_ev([{"type": "btn", "data": {"down": True, "button": btn}}]); time.sleep(0.12)
         send_ev([{"type": "btn", "data": {"down": False, "button": btn}}]); time.sleep(0.15)
     spec = {' ': 'spc', '-': 'minus', '.': 'dot', '/': 'slash', '=': 'equal', ',': 'comma', ';': 'semicolon',
+            ':': 'shift-semicolon', '[': 'bracket_left', ']': 'bracket_right', '"': 'shift-apostrophe',
+            "_": 'shift-minus', '!': 'shift-1', '@': 'shift-2', '#': 'shift-3', '$': 'shift-4',
+            '&': 'shift-7', '^': 'shift-6', '|': 'shift-backslash', '<': 'shift-comma', '>': 'shift-dot',
+            '?': 'shift-slash', '\\': 'backslash',
             "'": 'apostrophe', '(': 'shift-9', ')': 'shift-0', '*': 'shift-8', '+': 'shift-equal', '%': 'shift-5'}
     for a in args:
         if a == "boot": continue

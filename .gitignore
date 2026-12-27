@@ -3,7 +3,9 @@ build/
 build_kernel/
 dist/
 test/
-third_party/
+third_party/*
+!third_party/micropython/
+!third_party/micropython/**
 k01_boot.ppm
 debug.log
 *.o
@@ -24,3 +26,4 @@ linux/initrd.img
 linux/esp/wct/
 linux/esp/EFI/
 linux/esp/compat/apps/
+build_mpy/

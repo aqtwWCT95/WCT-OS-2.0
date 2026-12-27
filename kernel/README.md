@@ -21,12 +21,13 @@
 | `widgets.h` | 圆角窗口框架（阴影/标题栏/关闭提示）、**幽灵框拖动** `ui_drag_run()`（按住标题栏拖出 2px 浅色极简边框，松手后窗口落到新位置并重绘）、文本盒排版、数字格式化 |
 | `terminal_gui.h` | Ubuntu GNOME 风格 GUI 终端（深紫底、红黄绿按钮、Tango 配色、动态标题 `wct-os@用户: 路径 - WCT 终端`、可拖动、`native` 进入全屏原生终端、`exit` root 时降回 wct95） |
 | `apps.h` | 9 个图形应用（均可作为多窗口协程运行）：Terminal、Files、Editor、Calculator、Themes、Monitor、Clock、System、**设置（修改用户名/修改密码/主题/壁纸/锁定屏幕/注销登录）**；原桌面帮助改为 `app_help` |
-| `shell.h` | `wctsh`：**56 条命令**（含 `users/passwd/rename/lock/logout`）、动态用户名提示符、真实 `ps`、路径化文件命令、Tab 补全、历史、**淡蓝色行内命令建议（→/End 接受）+ 原生块光标闪烁**、`gui`/`native`/`desk`、全屏原生终端 `run_terminal()` |
+| `shell.h` | `wctsh`：**60 条命令**（含 `users/passwd/rename/lock/logout` 与内嵌 Python 的 `mpy`）、动态用户名提示符、真实 `ps`、路径化文件命令、Tab 补全、历史、**淡蓝色行内命令建议（→/End 接受）+ 原生块光标闪烁**、`gui`/`native`/`desk`、全屏原生终端 `run_terminal()` |
 | `desktop.h` | 桌面：壁纸 + 图标网格（9 应用 + ramfs 根目录文件夹/文件实时显示）+ 顶栏（`wct-os@用户`、主题/壁纸可点）+ **图标双击打开 / 长按 420ms 幽灵框拖动改位置 / 右键菜单**；多窗口合成主循环 `desktop_loop()`、返回码 1=原生终端 3=注销/锁屏；**持久化粘合层**：`store_boot_load()`（`dk_init()` 后读回快照并校验 CRC，恢复 ramfs/账户/主题/壁纸/图标坐标）、`store_poll()`（比较 live 与快照，有差异即写回，桌面每秒 tick、右键菜单后、终端每条命令后、设置修改后调用）、`store_sync()`（注销/关机/重启前强制写盘） |
 | `wm.h` | **多窗口管理器（协同式协程，最多 6 窗，终端单实例）**：每窗独立离屏画布（12 MiB 池）、112 KB 协程栈、z 序/焦点/最小化、**悬浮 Dock**（图标化无文字；默认固定 终端/文件/设置/帮助，可右键桌面应用或文件固定/取消固定并持久化到 WCTSTORE；运行中显示红点、最小化隐藏显示红线；点击打开/切换/最小化；Dock 正下方独立红色关机按钮）、窗口幽灵框拖动、每秒 tick（时钟窗刷新/终端光标闪烁/`store_poll()` 存盘）、**紧凑右键菜单**（桌面/图标/窗口标题区/Dock 图标，图标右键可重命名/删除/固定，系统应用图标只有打开/固定/刷新）、模态输入对话框（新建/重命名） |
 | `settings.h` | 设置应用：账户信息、修改用户名（2-16 位字母数字_-、不能为 root）、修改密码（当前/新/确认三栏，未设密码时当前密码留空即可）、主题/壁纸切换、锁定屏幕、注销登录；修改后立即 `store_poll()` 写入磁盘并提示是否已持久化 |
 | `auth.h` | 图形登录界面：用户名 + 密码两栏（Tab/上下切换、鼠标可点输入框与登录按钮），校验 root/root 或 user_name/user_pass，错误提示；默认账户 `user` 未设密码时开机跳过本界面直接进桌面，设置密码后（或注销/锁屏后）才显示 |
 | `lxabi.h` | 原生 Linux x86-64 ABI 兼容层（ELF64 加载器 + SYSCALL 分发，加载 busybox-static 模块） |
+| `mp/` | **内嵌 MicroPython v1.23.0 移植层**：`mpconfigport.h`（BASIC 功能级、禁用浮点/math/io/time 以保持精简；启用 scheduler/KBD 中断/UTF-8 字符串/f-string/help）、`mphalport.h`、`qstrdefsport.h`、`Makefile`（经 Git Bash 调用 MinGW gcc 编译 `third_party/micropython` 核心为 123 个 COFF 对象到 `build_mpy/`）、`mp_port.inc`（`mp_hal_stdout_tx_strn`→`kputc`、`mp_hal_stdin_rx_chr`→PS/2 队列并映射方向键/Home/End/Del 为 VT100 序列、GUI 下调用 `ui_get_event()` 让出协程以实时合成终端画面、`mpy_vm_hook` 每 64 个分支轮询 Ctrl+C、1 MiB GC 堆、282 KiB 内核栈、`mp_lexer_new_from_file` 读取 ramfs、`gc_collect` 扫描内核栈） |
 | `font8x16.h` / `zhfont.h` | ASCII 8x16 字体 / GB2312 点阵 |
 | `linker-pe.ld` + `tools/pe2elf.py` | MinGW 无 ELF ld：PE 链接后转 Multiboot2 ELF64 |
 
@@ -47,19 +48,29 @@
 - **终端增强（GUI 终端与原生终端都有）**：光标块闪烁；输入时在光标后显示**淡蓝色行内命令建议**（只匹配首词，如输入 `ec` 显示 `ho`），按 `→` 或 `End` 接受整条命令，继续输入其它字母忽略；Tab 补全、↑↓ 历史仍保留
 - **作者显示**：登录界面、系统信息窗口、桌面/帮助等处统一显示为 `aqtwWCT95 个人开发者`（不再出现工作室字样）
 
-## Shell 命令（56 条）
+## Shell 命令（60 条）
 ```
 help clear echo banner ver neofetch about date time uptime hw mem [free] cpu font
 ls cd pwd cat write new touch cp rm mkdir edit run
 theme calc history log ps pid kill pkg api apps
 whoami id users passwd rename lock logout sudo su uname gui desk exit
-beep sleep rand linux native lxrun reboot poweroff
+beep sleep rand ping ifconfig dhcp mpy linux native lxrun reboot poweroff
 ```
 - `ps` 读取 `proc.h` 实时任务表（运行应用时 PID/内存/状态实时变化）；`kill` 普通用户不能杀 PID≤3，`sudo kill` 可
 - `ls` 按当前目录列出类型/权限/属主/名称；`cd`、`pwd` 支持 `..` 与绝对路径
 - 行编辑：Tab 补全（命令/路径/主题名）、↑↓ 历史、←→/Home/End/Del、Ctrl+L 清屏
-- ramfs 初始内容（根目录，属主）：`home`(root, 空目录)、`docs`(root, 空目录)、`readme.txt`(root 只读)、`hello.txt`(user/普通用户)、`note.txt`(普通用户)；挂载了 `WCTSTORE` 分区时，所有改动（含新建文件/文件夹、改名、编辑保存）均写回磁盘，重启保留
+- ramfs 初始内容（根目录，属主）：`home`(root, 空目录)、`docs`(root, 空目录)、`readme.txt`(root 只读)、`hello.txt`(user/普通用户)、`note.txt`(普通用户)、`hello.py`(user/普通用户，内嵌 MicroPython 示例脚本：打印问候/中文/斐波那契)；挂载了 `WCTSTORE` 分区时，所有改动（含新建文件/文件夹、改名、编辑保存）均写回磁盘，重启保留
 - `edit [file]` 打开 GUI 编辑器；`run <脚本>` 逐行执行 ramfs 脚本；`pkg`、`api` 保留脚本包/系统 API
+
+## 内嵌 MicroPython（`mpy`）
+- 内核直接链接 MicroPython v1.23.0 核心（`third_party/micropython/`，MIT 许可，见 `third_party/micropython/LICENSE`）；不是外部解释器，也不依赖 Linux 兼容层，实体机/离线都可用。
+- 命令：
+  - `mpy` → 进入交互式 REPL（`>>>` 提示符），可直接写表达式、变量、循环、函数、列表推导式等；`Ctrl+D` 退出回 wctsh，`Ctrl+C` 中断正在运行的 Python 代码。
+  - `mpy hello.py` → 运行 ramfs 当前目录/绝对路径中的 `.py` 脚本（根目录自带 `hello.py` 示例，也支持 `cd` 后用相对路径）。
+  - `mpy -c "print(1+2)"`（或无需空格的 `mpy -c print(1+2)`）→ 直接执行一段代码。
+- REPL 支持 ↑↓ 命令历史、←→/Home/End 行编辑、Backspace；输出支持 UTF-8 中文（经 gterm/原生控制台点阵绘制）；GUI 终端中 REPL 通过协作式让出刷新画面，输出逐行可见。
+- 资源：1 MiB 静态 GC 堆（`mp_heap`）、内核栈扩到 256 KiB、Python 递归限制 220 KiB；`mpy` 每次运行会重置 GC 与运行时状态，脚本异常打印 traceback 后返回 shell。
+- 构建：`build-kernel.ps1` 会自动通过 Git Bash 调用 `kernel/mp/Makefile`，用 MinGW gcc 将 MicroPython 核心编译为 `build_mpy/*.o` 并与内核链接（新增 `-I kernel/mp -I build_mpy -I third_party/micropython` 及 `libgcc`）；若源码缺失可运行 `python tools/fetch_micropython.py` 重新拉取（GitHub API，MIT 源码子集 229 文件）。
 
 ## 已知问题 / 未完成
 - **Windows 软件兼容层**：内核内尚未实现 PE 加载；`.wct` 脚本窗口 API 由 `run`/`pkg`/`api` 对应。

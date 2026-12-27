@@ -150,6 +150,7 @@ static const CmdDesc cmd_table[] = {
     { "beep",     "[freq] [ms]",      "PC speaker beep (default 880Hz 120ms)" },
     { "sleep",    "<sec>",            "wait N seconds" },
     { "rand",     "[max]",            "random number from 0..max-1" },
+    { "mpy",      "[file] | -c <code>", "embedded MicroPython REPL / run a .py script" },
     { "linux",    "[applet...]",      "run Linux program (native Linux ABI layer)" },
     { "native",   "",                 "enter the full-screen native text terminal" },
     { "lxrun",    "[applet...]",      "run Linux ELF64 binary (native ABI layer)" },
@@ -545,9 +546,12 @@ static u64 next_rand(void) {
     return rand_state;
 }
 
+static void mpy_cmd(const char *raw);
+static char cmd_raw[260];
 static void run_command(int n) {
     (void)n;
     char *tok[16]; int nt = 0;
+    { int ri = 0; while (input_buf[ri] && ri < 259) { cmd_raw[ri] = input_buf[ri]; ri++; } cmd_raw[ri] = 0; }
     char *p = input_buf;
     while (*p) {
         while (*p == ' ' || *p == '\t') p++;
@@ -949,6 +953,7 @@ static void run_command(int n) {
         if (net_dhcp()) kprintf("dhcp: bound IP %u.%u.%u.%u gw %u.%u.%u.%u\r\n", net_ip >> 24, (net_ip >> 16) & 255, (net_ip >> 8) & 255, net_ip & 255, net_gw >> 24, (net_gw >> 16) & 255, (net_gw >> 8) & 255, net_gw & 255);
         else kputs("dhcp: 超时：未收到 DHCP 服务器响应\r\n");
     }
+    else if (!strcmp_k(c, "mpy")) { mpy_cmd(cmd_raw); }
     else if (!strcmp_k(c, "linux") || !strcmp_k(c, "lxrun") || !strcmp_k(c, "lx")) {
         if (nt < 2) {
             kputs("WCT OS Linux compatibility layer (native Linux x86-64 ABI)\r\n");
@@ -982,6 +987,7 @@ static void run_terminal(void) {
             (lx_mod_start && lx_mod_size) ? "busybox" : "none");
     kprintf("  用户: %s (uid 1000)，sudo su 提权为 root，exit 返回；desk / gui 返回图形桌面\r\n", uname_of(1000));
     kputs_a("  Tab 补全命令/路径，上下键历史，→ 接受淡蓝色命令建议，Ctrl+L 清屏，mkdir/touch/write 新建后桌面可见\r\n", mkattr(t->dim, cur_theme));
+    kputs_a("  Python: mpy 进入内嵌 MicroPython REPL，mpy hello.py 运行脚本，mpy -c \"print(1+2)\" 直接执行代码\r\n", mkattr(t->dim, cur_theme));
     kputs("\r\n");
     for (;;) {
         make_prompt();

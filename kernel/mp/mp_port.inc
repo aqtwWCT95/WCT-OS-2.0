@@ -108,7 +108,9 @@ static int mpy_wait_key(void) {
          * resumes this coroutine when a key arrives (same path as read_line). */
         for (;;) {
             int k = ui_get_event();
-            if (k == EV_CLICK || k == EV_DRAG || k == EV_TICK) continue;
+            if (k == EV_DRAG) { if (gt_active) term_widget_redraw(); continue; }
+            if (k == EV_RESIZE) { if (gt_active) term_apply_geometry(); continue; }
+            if (k == EV_CLICK || k == EV_TICK) continue;
             return k;
         }
     }

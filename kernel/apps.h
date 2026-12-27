@@ -41,11 +41,11 @@ static void app_files_run(int start_dir, int start_view) {
     int sel = 0, view = start_view;
     int cdir = start_dir;
     if (cdir < 0 || cdir >= ramfs_n || !ramfs[cdir].is_dir) cdir = 0;
-    if (!wm_active) { win_x = 182; win_y = 120; }
+    if (!wm_active) { win_x = 182; win_y = 120; win_w = 660; win_h = 480; }
     int tp = proc_app_start("files", "文件管理器 (ramfs)", 64);
     int done = 0;
     while (!done) {
-        int wx = win_x, wy = win_y, ww = 660, wh = 480, bx, by;
+        int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         int list[RAMFS_MAX], n = 0;
         for (int i = 1; i < ramfs_n; i++) if (ramfs[i].parent == cdir) list[n++] = i;
         int back = (cdir > 0) ? 1 : 0;
@@ -75,6 +75,7 @@ static void app_files_run(int start_dir, int start_view) {
             if (total == 0) g_text(bx, by, "空文件夹（可在终端用 mkdir / touch 在此创建）", p->dim);
             for (int r = 0; r < total; r++) {
                 int ry = by + r * 44;
+                if (ry + 36 > wy + wh - 42) break;
                 if (r == sel) g_round(bx - 10, ry - 8, ww - 44, 40, 9, mixc(p->panel, p->accent, 100));
                 if (back && r == 0) {
                     g_round(bx, ry, 30, 26, 5, mixc(p->accent2, p->panel, 70));
@@ -105,11 +106,11 @@ static void app_files_run(int start_dir, int start_view) {
                     if (ro) g_text(R - 48 - sl - 56, ry + 5, "只读", p->warn);
                 }
             }
-            ui_hint(bx, wy + wh - 34, "↑↓: 选择  Enter: 打开  鼠标单击打开  拖动标题栏移动  Esc 或 ×: 返回桌面");
+            ui_hint(bx, wy + wh - 34, "↑↓ 选择  Enter 打开  拖边缘缩放  Esc 返回");
         }
         mouse_show();
         int c = ui_get_event();
-        if (c == EV_DRAG) continue;
+        if (c == EV_DRAG || c == EV_RESIZE) continue;
         if (c == EV_CLICK) {
             int mx = ui_click_x, my = ui_click_y;
             if (ui_close_hit(mx, my)) { if (view >= 0) { view = -1; continue; } done = 1; continue; }
@@ -119,6 +120,7 @@ static void app_files_run(int start_dir, int start_view) {
             }
             for (int r = 0; r < total; r++) {
                 int ry = by + r * 44;
+                if (ry >= wy + wh - 42) break;
                 if (mx >= bx - 10 && mx <= wx + ww - 20 && my >= ry - 8 && my <= ry + 32) {
                     sel = r;
                     if (back && r == 0) { cdir = ramfs[cdir].parent; if (cdir < 0) cdir = 0; sel = 0; break; }
@@ -163,11 +165,11 @@ static void app_editor_file(int fi) {
     char title[64];
     app_title_cat(title, 64, "编辑器 - ", ramfs[fi].name);
     int saved_tick = 0;   /* >0 shows "已保存" flash */
-    if (!wm_active) { win_x = 152; win_y = 116; }
+    if (!wm_active) { win_x = 152; win_y = 116; win_w = 720; win_h = 500; }
     int tp = proc_app_start("editor", "文本编辑器 (ramfs)", 64);
     int done = 0;
     while (!done) {
-        int wx = win_x, wy = win_y, ww = 720, wh = 500, bx, by;
+        int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         int ro = !ramfs_can_mod(fi);
         mouse_hide();
         ui_window(wx, wy, ww, wh, title, &bx, &by);
@@ -194,11 +196,11 @@ static void app_editor_file(int fi) {
         g_text(bx + 176, wy + wh - 60, "字节", p->dim);
         if (ro) g_text(bx + 228, wy + wh - 60, "只读：属于 root（sudo 后编辑）", p->warn);
         else if (saved_tick > 0) { g_text(bx + 228, wy + wh - 60, "已保存到 ramfs", p->ok); saved_tick--; }
-        ui_hint(bx, wy + wh - 34, ro ? "只读文件：Esc 或 × 退出    键盘输入编辑  F2: 保存  拖动标题栏移动"
-                                     : "键盘输入编辑  Backspace: 删除  F2: 保存  Esc 或 ×: 退出（中文可显示，输入限英文）");
+        ui_hint(bx, wy + wh - 34, ro ? "只读文件  Esc 退出  F2 保存  拖边缘缩放"
+                                     : "输入编辑  Backspace 删除  F2 保存  Esc 退出  拖边缘缩放");
         mouse_show();
         int c = ui_get_event();
-        if (c == EV_DRAG) continue;
+        if (c == EV_DRAG || c == EV_RESIZE) continue;
         if (c == EV_CLICK) { if (ui_close_hit(ui_click_x, ui_click_y)) done = 1; continue; }
         if (c == 27) done = 1;
         else if (c == K_F2) {
@@ -235,14 +237,17 @@ static void app_calc(void) {
     char expr[40]; int el = 0; expr[0] = 0; char res[32]; res[0] = 0; int res_err = 0;
     static const char *keys[20] = { "7","8","9","/", "4","5","6","*", "1","2","3","-", "0",".","=","+", "C","(",")","%" };
     int kw = 80, kh = 48, gap = 6;
-    if (!wm_active) { win_x = 302; win_y = 132; }
+    if (!wm_active) { win_x = 302; win_y = 132; win_w = 420; win_h = 500; }
     int tp = proc_app_start("calc", "计算器窗口", 48);
     int done = 0;
     while (!done) {
-        int wx = win_x, wy = win_y, ww = 420, wh = 500, bx, by;
+        int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         mouse_hide();
         ui_window(wx, wy, ww, wh, "计算器", &bx, &by);
         int dw = ww - 56;
+        kw = (dw - 3 * gap) / 4; if (kw < 46) kw = 46;
+        int kavail = wh - 62 - 104 - 40;
+        kh = (kavail - 4 * gap) / 5; if (kh < 32) kh = 32; if (kh > 64) kh = 64;
         g_round(bx, by, dw, 92, 10, mixc(p->panel, p->w1, 130));
         int ex = bx + dw - 16 - el * 8;
         g_text(ex, by + 14, expr, p->text);
@@ -264,10 +269,10 @@ static void app_calc(void) {
             g_round_grad(kx, ky, kw, kh, 10, mixc(kc, 0xFFFFFF, 40), kc);
             g_text_c(kx + kw / 2, ky + 16, keys[i], i == 14 ? 0xFFFFFF : p->text);
         }
-        ui_hint(bx, wy + wh - 30, "Enter: 计算  C: 清空  Esc: 退出  鼠标可点按键");
+        ui_hint(bx, wy + wh - 30, "Enter 计算  C 清空  Esc 退出  拖边缘缩放");
         mouse_show();
         int c = ui_get_event();
-        if (c == EV_DRAG) continue;
+        if (c == EV_DRAG || c == EV_RESIZE) continue;
         if (c == EV_CLICK) {
             int mx = ui_click_x, my = ui_click_y;
             if (ui_close_hit(mx, my)) { done = 1; continue; }
@@ -311,12 +316,12 @@ static void app_calc(void) {
 /* ---------------- Themes ---------------- */
 static void app_themes(void) {
     int sel = cur_theme;
-    if (!wm_active) { win_x = 232; win_y = 92; }
+    if (!wm_active) { win_x = 232; win_y = 92; win_w = 560; win_h = 600; }
     int tp = proc_app_start("themes", "主题切换 (11 套配色)", 44);
     int done = 0;
     while (!done) {
         const Pal *p = pal();
-        int wx = win_x, wy = win_y, ww = 560, wh = 600, bx, by;
+        int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         mouse_hide();
         ui_window(wx, wy, ww, wh, "主题 - 选择配色方案", &bx, &by);
         for (int i = 0; i < N_THEMES; i++) {
@@ -328,10 +333,10 @@ static void app_themes(void) {
             g_text(bx + 118, ry + 5, themes[i].name, i == sel ? 0xFFFFFF : p->text);
             if (i == cur_theme) g_text(bx + ww - 118, ry + 5, "当前", p->ok);
         }
-        ui_hint(bx, wy + wh - 34, "↑↓: 选择   Enter: 应用   Esc 或 ×: 返回   鼠标单击配色直接应用");
+        ui_hint(bx, wy + wh - 34, "↑↓ 选择  Enter 应用  Esc 返回  拖边缘缩放");
         mouse_show();
         int c = ui_get_event();
-        if (c == EV_DRAG) continue;
+        if (c == EV_DRAG || c == EV_RESIZE) continue;
         if (c == EV_CLICK) {
             int mx = ui_click_x, my = ui_click_y;
             if (ui_close_hit(mx, my)) { done = 1; continue; }
@@ -354,12 +359,12 @@ static void app_themes(void) {
 
 /* ---------------- Monitor (task manager: reads the live process table) ---------------- */
 static void app_monitor(void) {
-    if (!wm_active) { win_x = 172; win_y = 116; }
+    if (!wm_active) { win_x = 172; win_y = 116; win_w = 680; win_h = 520; }
     int tp = proc_app_start("monitor", "任务管理器 (实时进程表)", 56);
     int done = 0;
     while (!done) {
         const Pal *p = pal();
-        int wx = win_x, wy = win_y, ww = 680, wh = 520, bx, by;
+        int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         mouse_hide();
         ui_window(wx, wy, ww, wh, "监视器 - 任务管理器", &bx, &by);
         char br[52], num[32]; cpu_brand(br);
@@ -417,10 +422,10 @@ static void app_monitor(void) {
             (void)ml;
             row++;
         }
-        ui_hint(bx, wy + wh - 34, "R: 刷新   Esc 或 ×: 返回桌面   鼠标可拖动标题栏");
+        ui_hint(bx, wy + wh - 34, "R 刷新  Esc 返回  拖标题栏移动 / 拖边缘缩放");
         mouse_show();
         int c = ui_get_event();
-        if (c == EV_DRAG) continue;
+        if (c == EV_DRAG || c == EV_RESIZE) continue;
         if (c == EV_CLICK) { if (ui_close_hit(ui_click_x, ui_click_y)) done = 1; continue; }
         if (c == 27) done = 1;
     }
@@ -430,16 +435,22 @@ static void app_monitor(void) {
 
 /* ---------------- Clock (analog + digital, live, draggable) ---------------- */
 static void app_clock(void) {
-    if (!wm_active) { win_x = 282; win_y = 104; }
+    if (!wm_active) { win_x = 282; win_y = 104; win_w = 460; win_h = 520; }
     int tp = proc_app_start("clock", "时钟窗口 (模拟 + 数字)", 40);
     int done = 0;
     while (!done) {
         const Pal *p = pal();
-        int wx = win_x, wy = win_y, ww = 460, wh = 520, bx, by;
+        int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         mouse_hide();
         ui_window(wx, wy, ww, wh, "时钟", &bx, &by);
         const Pal *q = p;
-        int cx = wx + ww / 2, cy = wy + 44 + 178, r = 128;
+        int r = 128;
+        int roomh = wh - 214;
+        if (roomh / 2 < r) r = roomh / 2;
+        if ((ww - 80) / 2 < r) r = (ww - 80) / 2;
+        if (r < 54) r = 54;
+        if (r > 150) r = 150;
+        int cx = wx + ww / 2, cy = wy + 44 + 16 + r;
         g_circle(cx, cy, r + 10, mixc(q->accent, q->panel, 150));
         g_circle(cx, cy, r + 4, q->accent);
         g_circle(cx, cy, r, mixc(q->panel, q->w1, 150));
@@ -473,7 +484,7 @@ static void app_clock(void) {
         fmt2(date + di, D); di += 2; date[di] = 0;
         g_text_c(cx, cy + r + 74, date, q->text);
         g_text_c(cx, cy + r + 96, "WCT OS 2.0  -  CMOS 实时时钟", q->dim);
-        ui_hint(bx, wy + wh - 30, "Esc 或 ×: 返回桌面   拖动标题栏移动窗口（每秒自动刷新）");
+        ui_hint(bx, wy + wh - 30, "Esc 返回  拖标题栏移动 / 拖边缘缩放（每秒刷新）");
         mouse_show();
         int last = sec;
         for (;;) {
@@ -481,7 +492,7 @@ static void app_clock(void) {
                 int ev = ui_get_event();
                 if (ev == 27) { done = 1; break; }
                 if (ev == EV_CLICK && ui_close_hit(ui_click_x, ui_click_y)) { done = 1; break; }
-                if (ev == EV_DRAG || ev == EV_TICK) break;
+                if (ev == EV_DRAG || ev == EV_RESIZE || ev == EV_TICK) break;
                 continue;
             }
             input_poll();
@@ -506,12 +517,12 @@ static void app_clock(void) {
 
 /* ---------------- System (About WCT OS 2.0) ---------------- */
 static void app_system(void) {
-    if (!wm_active) { win_x = 162; win_y = 116; }
+    if (!wm_active) { win_x = 162; win_y = 116; win_w = 700; win_h = 540; }
     int tp = proc_app_start("system", "系统信息 (关于)", 48);
     int done = 0;
     while (!done) {
         const Pal *p = pal();
-        int wx = win_x, wy = win_y, ww = 700, wh = 540, bx, by;
+        int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         mouse_hide();
         ui_window(wx, wy, ww, wh, "系统 - 关于 WCT OS 2.0", &bx, &by);
         static const u32 lc[5] = { 0x7CF7FF, 0xFFE066, 0xFF7EB6, 0x9BFF8F, 0xFFFFFF };
@@ -542,10 +553,10 @@ static void app_system(void) {
         g_text(bx + 130 + 56, ry, cbuf, p->accent2);
         g_text(bx + 130 + 56 + g_len(cbuf) + 8, ry, "条命令，Tab 补全，历史，native 原生终端", p->text); ry += 21;
         g_text(bx, ry, "Linux 兼容层", p->dim); g_text(bx + 130, ry, "原生 Linux x86-64 ABI：ELF64 加载器 + 系统调用层", p->text); ry += 24;
-        g_text(bx, ry, "WCT OS 2.0  -  aqtwWCT95 个人开发者  -  Esc 或 × 返回桌面", p->dim);
+        g_text(bx, ry, "WCT OS 2.0  -  aqtwWCT95  -  Esc 或 × 返回桌面", p->dim);
         mouse_show();
         int c = ui_get_event();
-        if (c == EV_DRAG) continue;
+        if (c == EV_DRAG || c == EV_RESIZE) continue;
         if (c == EV_CLICK) { if (ui_close_hit(ui_click_x, ui_click_y)) done = 1; continue; }
         if (c == 27) done = 1;
     }
@@ -555,22 +566,24 @@ static void app_system(void) {
 
 /* ---------------- Help (desktop help as a normal multi-window app) ---------------- */
 static void app_help(void) {
-    if (!wm_active) { win_x = 212; win_y = 150; }
+    if (!wm_active) { win_x = 212; win_y = 150; win_w = 640; win_h = 560; }
     int tp = proc_app_start("help", "桌面帮助窗口", 32);
     int done = 0;
     while (!done) {
         const Pal *p = pal();
-        int wx = win_x, wy = win_y, ww = 640, wh = 520, bx, by;
+        int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         mouse_hide();
         ui_window(wx, wy, ww, wh, "帮助 - WCT OS 2.0", &bx, &by);
         int y = by + 2;
         g_text(bx, y, "多窗口与鼠标", p->accent); y += 22;
         g_text(bx, y, "单击悬浮栏图标         打开 / 切换 / 最小化（红点=使用中，红线=已隐藏）", p->text); y += 19;
         g_text(bx, y, "拖动窗口标题栏         2px 极简幽灵框，松手后窗口移到新位置", p->text); y += 19;
-        g_text(bx, y, "关闭窗口               点右上角 × 或按 Esc（点击正文不会误关）", p->text); y += 19;
+        g_text(bx, y, "自由缩放               拖窗口四边或四角，2px 幽灵框预览，松手生效", p->text); y += 19;
+        g_text(bx, y, "最大化 / 还原          点绿色圆点(XP 蓝色方块)、双击标题栏或右键菜单", p->text); y += 19;
+        g_text(bx, y, "关闭窗口               点左上红色圆点 / 右上 × 或按 Esc（点正文不误关）", p->text); y += 19;
         g_text(bx, y, "悬浮栏操作             右键桌面应用/文件固定；右键栏内图标取消固定 / 关闭", p->text); y += 19;
         g_text(bx, y, "关机按钮               悬浮栏正下方的红色电源按钮，保存数据后关机", p->text); y += 19;
-        g_text(bx, y, "右键菜单               桌面/图标/窗口标题区右键：新建 重命名 删除 最小化 关闭", p->text); y += 19;
+        g_text(bx, y, "右键菜单               桌面/图标/窗口右键：新建、重命名、删除、最小化/关闭", p->text); y += 19;
         g_text(bx, y, "桌面快捷键             方向键/Tab 选图标  Enter 打开  1-9 启动应用  ? 帮助", p->text); y += 19;
         g_text(bx, y, "T 主题  W 壁纸         也可点击顶栏“主题 / 壁纸”或使用右键菜单", p->text); y += 19;
         g_text(bx, y, "设置应用               修改用户名、密码、主题、壁纸、锁定/注销", p->text); y += 24;
@@ -586,10 +599,10 @@ static void app_help(void) {
         g_text(bx, y, "终端特性", p->accent); y += 22;
         g_text(bx, y, "Tab 补全、↑↓ 历史、→ 接受淡蓝色行内命令建议、光标闪烁", p->text); y += 19;
         g_text(bx, y, "1 终端 2 文件 3 编辑器 4 计算器 5 主题 6 监视器 7 时钟 8 系统 9 设置", p->dim); y += 19;
-        g_text(bx, wy + wh - 32, "Esc 或 × 关闭      drag title bar to move", p->accent2);
+        g_text(bx, wy + wh - 32, "Esc/× 关闭   拖标题栏移动   拖边缘缩放   双击标题栏最大化", p->accent2);
         mouse_show();
         int c = ui_get_event();
-        if (c == EV_DRAG) continue;
+        if (c == EV_DRAG || c == EV_RESIZE) continue;
         if (c == EV_CLICK) { if (ui_close_hit(ui_click_x, ui_click_y)) done = 1; continue; }
         if (c == 27 || c == 'q' || c == 'Q') done = 1;
     }

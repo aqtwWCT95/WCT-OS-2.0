@@ -18,12 +18,19 @@ static void ui_window(int x, int y, int w, int h, const char *title, int *bx, in
         g_text(x + 14, y + 13, title, 0xFFFFFF);
         const char *hint = "Esc 返回";
         int hw = g_len(hint);
-        g_text(x + w - hw - 42, y + 13, hint, g_rgb(206,224,255));
+        g_text(x + w - hw - 76, y + 13, hint, g_rgb(206,224,255));
         int cxb = x + w - 24, cyb = y + 21;
         g_round(cxb - 12, cyb - 10, 24, 20, 4, g_rgb(228,74,58));
         g_line(cxb - 4, cyb - 4, cxb + 4, cyb + 4, 0xFFFFFF, 2);
         g_line(cxb + 4, cyb - 4, cxb - 4, cyb + 4, 0xFFFFFF, 2);
-        ui_close_x0 = x + w - hw - 46; ui_close_y0 = y + 6; ui_close_x1 = x + w - 4; ui_close_y1 = y + 40;
+        /* maximize / restore button (blue square left of the red X) */
+        int mxb = x + w - 54;
+        g_round(mxb - 12, cyb - 10, 24, 20, 4, g_rgb(74,148,255));
+        g_fill(mxb - 6, cyb - 7, 12, 2, 0xFFFFFF);
+        g_fill(mxb - 6, cyb + 5, 12, 2, 0xFFFFFF);
+        g_fill(mxb - 6, cyb - 5, 2, 10, 0xFFFFFF);
+        g_fill(mxb + 4, cyb - 5, 2, 10, 0xFFFFFF);
+        ui_close_x0 = x + w - 40; ui_close_y0 = y + 6; ui_close_x1 = x + w - 4; ui_close_y1 = y + 40;
         ui_close2_x0 = ui_close2_y0 = ui_close2_x1 = ui_close2_y1 = -1;
         g_fill(x + 1, y + 42, w - 2, 1, g_rgb(0,60,180));
         *bx = x + 28; *by = y + 62;
@@ -48,8 +55,9 @@ static void ui_window(int x, int y, int w, int h, const char *title, int *bx, in
     g_circle(cxb, cyb, 10, mixc(bar, p->text, 70));
     g_line(cxb - 4, cyb - 4, cxb + 4, cyb + 4, p->text, 2);
     g_line(cxb + 4, cyb - 4, cxb - 4, cyb + 4, p->text, 2);
-    ui_close_x0 = x + w - hw - 44; ui_close_y0 = y + 6; ui_close_x1 = x + w - 4; ui_close_y1 = y + 40;
-    ui_close2_x0 = ui_close2_y0 = ui_close2_x1 = ui_close2_y1 = -1;
+    /* clickable regions: red traffic-light dot closes, right-hand hint/X also closes */
+    ui_close_x0 = x + 12; ui_close_y0 = y + 10; ui_close_x1 = x + 36; ui_close_y1 = y + 34;
+    ui_close2_x0 = x + w - hw - 44; ui_close2_y0 = y + 6; ui_close2_x1 = x + w - 4; ui_close2_y1 = y + 40;
     g_fill(x + 16, y + 44, w - 32, 1, mixc(bar, p->text, 30));
     *bx = x + 28; *by = y + 62;
 }

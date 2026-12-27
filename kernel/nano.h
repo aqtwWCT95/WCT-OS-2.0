@@ -587,6 +587,11 @@ static int nano_run(int fi) {
             nano_redraw();
             continue;
         }
+        if (c == EV_RESIZE) {
+            if (gt_active) term_apply_geometry();
+            nano_redraw();
+            continue;
+        }
         if (nano_modal == 3) nano_confirm_key(c);
         else if (nano_modal == 4) nano_modal = 0;
         else if (nano_modal == 1) nano_prompt_key(c, 1);

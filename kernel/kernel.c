@@ -387,6 +387,7 @@ static int kbd_e0;
 #define EV_CLICK 0x300
 #define EV_DRAG  0x301
 #define EV_TICK  0x302
+#define EV_RESIZE 0x303
 static int ui_drag_run(int cx, int cy);   /* defined in widgets.h */
 static int ui_click_x, ui_click_y;
 static void keyq_push(int k) { if (kqn < KEYQ) { keyq[kqt] = k; kqt = (kqt + 1) % KEYQ; kqn++; } }

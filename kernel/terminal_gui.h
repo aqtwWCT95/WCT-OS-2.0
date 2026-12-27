@@ -8,7 +8,7 @@
 
 static void term_draw_frame(void) {
     const Pal *p = pal();
-    int wx = win_x, wy = win_y, ww = TERM_W, wh = TERM_H;
+    int wx = win_x, wy = win_y, ww = win_w, wh = win_h;
     int bx = wx + 18, by = wy + 58;
     int xp = ui_is_xp();
     u32 bg = xp ? g_rgb(12,30,64) : (cur_theme == 0) ? 0x300A24u : mixc(p->panel, 0x000000, 40);
@@ -37,6 +37,12 @@ static void term_draw_frame(void) {
         g_round(cxb - 12, cyb - 10, 24, 20, 4, g_rgb(228,74,58));
         g_line(cxb - 4, cyb - 4, cxb + 4, cyb + 4, 0xFFFFFF, 2);
         g_line(cxb + 4, cyb - 4, cxb - 4, cyb + 4, 0xFFFFFF, 2);
+        int mxb = wx + ww - 54;   /* maximize / restore button */
+        g_round(mxb - 12, cyb - 10, 24, 20, 4, g_rgb(74,148,255));
+        g_fill(mxb - 6, cyb - 7, 12, 2, 0xFFFFFF);
+        g_fill(mxb - 6, cyb + 5, 12, 2, 0xFFFFFF);
+        g_fill(mxb - 6, cyb - 5, 2, 10, 0xFFFFFF);
+        g_fill(mxb + 4, cyb - 5, 2, 10, 0xFFFFFF);
         g_fill(wx + 1, wy + 42, ww - 2, 1, g_rgb(0,60,180));
     }
     char title[64]; int tl = 0;
@@ -59,14 +65,33 @@ static void term_draw_frame(void) {
     }
     /* mouse close regions: red dot (or XP red X), and top-right hint */
     if (xp) { ui_close_x0 = wx + ww - 42; ui_close_y0 = wy + 4; ui_close_x1 = wx + ww - 4; ui_close_y1 = wy + 42; }
-    else { ui_close_x0 = wx + 6; ui_close_y0 = wy + 4; ui_close_x1 = wx + 92; ui_close_y1 = wy + 46; }
+    else { ui_close_x0 = wx + 10; ui_close_y0 = wy + 8; ui_close_x1 = wx + 42; ui_close_y1 = wy + 40; }
     ui_close2_x0 = wx + ww - g_len(hint) - 26; ui_close2_y0 = wy + 4; ui_close2_x1 = wx + ww - 4; ui_close2_y1 = wy + 46;
     /* draggable header bar (the close regions are checked first by ui_get_event) */
     ui_drag_set(wx, wy, wx + ww - 1, wy + 48);
     (void)bx; (void)by;
 }
 
-/* called from read_line() after a drag so the terminal chrome & cells follow the new position */
+static int term_cols_for(int ww) {
+    int c = (ww - 36) / 8;
+    if (c < 20) c = 20;
+    if (c > GT_MAXC) c = GT_MAXC;
+    return c;
+}
+static int term_rows_for(int wh) {
+    int r = (wh - 58 - 22) / 16;
+    if (r < 6) r = 6;
+    if (r > GT_MAXR) r = GT_MAXR;
+    return r;
+}
+static void term_widget_bg(int *w, int *h, u32 *bg) {
+    const Pal *p = pal();
+    if (w) *w = win_w;
+    if (h) *h = win_h;
+    if (bg) *bg = ui_is_xp() ? g_rgb(12,30,64) : (cur_theme == 0) ? 0x300A24u : mixc(p->panel, 0x000000, 40);
+}
+
+/* called after a window drag so the terminal chrome & cells follow the new position */
 static void term_widget_redraw(void) {
     if (!gt_active) return;
     mouse_hide();
@@ -76,15 +101,27 @@ static void term_widget_redraw(void) {
     mouse_show();
 }
 
+/* called when the window is resized (edge drag / maximize): reflow the cell grid, keep content */
+static void term_apply_geometry(void) {
+    if (!gt_active) return;
+    int ww = win_w, wh = win_h; u32 bg;
+    term_widget_bg(0, 0, &bg);
+    int cols = term_cols_for(ww), rows = term_rows_for(wh);
+    mouse_hide();
+    term_draw_frame();
+    gt_resize(cols, rows, win_x + 18, win_y + 58, bg);
+    mouse_show();
+}
+
 static void app_terminal(void) {
     int bx = win_x + 18, by = win_y + 58;
     (void)bx; (void)by;
-    int ww = TERM_W, wh = TERM_H;
-    int cols = (ww - 36) / 8;        /* 108 columns */
-    int rows = (wh - 58 - 22) / 16;  /* 31 rows */
+    int cols = term_cols_for(win_w);
+    int rows = term_rows_for(win_h);
     const Pal *p = pal();
-    u32 bg = ui_is_xp() ? g_rgb(12,30,64) : (cur_theme == 0) ? 0x300A24u : mixc(p->panel, 0x000000, 40);
-    if (!wm_active) { win_x = 62; win_y = 92; }
+    u32 bg;
+    term_widget_bg(0, 0, &bg);
+    if (!wm_active) { win_x = 62; win_y = 92; win_w = TERM_W; win_h = TERM_H; cols = term_cols_for(win_w); rows = term_rows_for(win_h); }
     int tp = proc_app_start("terminal", "GUI 终端窗口 (wctsh)", 96);
     Task *sh = proc_find_name("wctsh"); proc_set(sh, "运行中");
     mouse_hide();
@@ -99,7 +136,7 @@ static void app_terminal(void) {
     kputs_a(" - 内核 1.0，原生 Multiboot2 x86-64 内核（非 UEFI 应用）\r\n", mkattr(t->dim, cur_theme));
     kprintf("  引导: %s  内存: %u KiB  Linux 模块: %s\r\n", mb_bootloader, (unsigned)mb_mem_total_kb,
             (lx_mod_start && lx_mod_size) ? "busybox" : "无");
-    kputs_a("  Tab 补全命令/路径，上下键历史，Ctrl+L 清屏，拖动标题栏移动窗口，Esc 关闭\r\n", mkattr(t->dim, cur_theme));
+    kputs_a("  Tab 补全命令/路径，上下键历史，Ctrl+L 清屏，拖动标题栏移动，拖窗口边缘缩放，双击标题栏最大化，Esc 关闭\r\n", mkattr(t->dim, cur_theme));
     kprintf("  %d 条命令：试试 'help'、'ps'、'sudo su'、'mkdir 项目'、'native'；mkdir/touch 新建后桌面可见\r\n", N_CMDS);
     kputs("\r\n");
     mouse_show();

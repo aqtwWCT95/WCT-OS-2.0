@@ -20,6 +20,7 @@ static int shell_leave;            /* set by commands that must leave the consol
 static int mode_request;           /* 0 none, 1 -> graphical desktop, 2 -> native full-screen terminal */
 static int cwd = 0;                /* current ramfs directory (0 = root) */
 static void term_widget_redraw(void);   /* defined in terminal_gui.h (relayout after window drag) */
+static void term_apply_geometry(void);  /* defined in terminal_gui.h (reflow after window resize) */
 static void run_command(int n);
 #include "nano.h"                 /* nano-like full-screen terminal editor (edit / nano) */
 
@@ -338,6 +339,7 @@ static int read_line(void) {
             continue;
         }
         if (c == EV_DRAG) { if (gt_active) { term_widget_redraw(); term_redraw(); } continue; }
+        if (c == EV_RESIZE) { if (gt_active) { term_apply_geometry(); term_redraw(); } continue; }
         if (c == 27 && gt_active) {   /* Esc: clear the line first, empty line closes the window */
             if (in_len > 0) { in_len = in_cur = 0; input_buf[0] = 0; term_redraw(); continue; }
             mouse_hide(); return -2;

@@ -5,7 +5,7 @@
 #define WCT_GTERM_H
 
 #define GT_MAXR 40
-#define GT_MAXC 120
+#define GT_MAXC 128
 static int gt_active;
 static int gt_cols, gt_rows, gt_cx, gt_cy;
 static int gt_ox, gt_oy;
@@ -89,6 +89,24 @@ static void gt_render_all(void) {
         }
     gt_pcx = -1; gt_pcy = -1;
     gt_cursor_draw();
+}
+static void gt_resize(int cols, int rows, int ox, int oy, u32 bg) {
+    if (cols < 1) cols = 1;
+    if (cols > GT_MAXC) cols = GT_MAXC;
+    if (rows < 1) rows = 1;
+    if (rows > GT_MAXR) rows = GT_MAXR;
+    int oc = gt_cols, orows = gt_rows;
+    /* clear cells that become newly visible; stale hidden cells never reappear */
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+            if (r >= orows || c >= oc) { gt_ch[r][c] = ' '; gt_col[r][c] = gt_fg; gt_wcp[r][c] = 0; }
+    gt_cols = cols; gt_rows = rows; gt_ox = ox; gt_oy = oy; gt_bg = bg;
+    if (gt_cx >= cols) gt_cx = cols - 1;
+    if (gt_cy >= rows) gt_cy = rows - 1;
+    if (gt_cx < 0) gt_cx = 0;
+    if (gt_cy < 0) gt_cy = 0;
+    gt_pcx = -1; gt_pcy = -1;
+    gt_render_all();
 }
 static void gt_scroll(void) {
     for (int r = 1; r < gt_rows; r++)

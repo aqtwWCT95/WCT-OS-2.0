@@ -38,12 +38,12 @@ static void app_settings(void) {
     char f1[24], f2[24], f3[24]; int n1 = 0, n2 = 0, n3 = 0;
     f1[0] = f2[0] = f3[0] = 0;
     char msg[110]; msg[0] = 0; int msg_ok = 0;
-    if (!wm_active) { win_x = 146; win_y = 92; }
+    if (!wm_active) { win_x = 146; win_y = 92; win_w = 720; win_h = 560; }
     int tp = proc_app_start("settings", "系统设置 (账户/密码/外观)", 64);
     int done = 0;
     while (!done) {
         const Pal *p = pal();
-        int wx = win_x, wy = win_y, ww = 720, wh = 560, bx, by;
+        int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
         for (int i = 0; i < 12; i++) st_set(i, -1, -1, -1, -1);
         char title[64];
         app_title_cat(title, 64, "设置 - 系统设置", "");
@@ -79,7 +79,7 @@ static void app_settings(void) {
             st_button(p, 7, "注销登录", bx + 200, y, 180, 36, focus == 7);
             y += 44;
             g_text(bx, y, store_mounted ? "账户与系统设置保存在磁盘 WCTSTORE 分区（重启后保留；root 密码 root）" : "未找到 WCTSTORE 分区：本次设置仅保存在内存中（root 密码 root）", p->dim);
-            ui_hint(bx, wy + wh - 32, "↑↓←→: 选择按钮  Enter: 执行  或鼠标点击   Esc / ×: 关闭设置");
+            ui_hint(bx, wy + wh - 32, "↑↓←→ 选择  Enter 执行  Esc 关闭  拖边缘缩放");
         } else if (mode == 1) {
             int y = by + 4;
             g_text(bx, y, "修改用户名", p->accent);
@@ -90,7 +90,7 @@ static void app_settings(void) {
             st_button(p, 8, "保存", bx, y + 8, 160, 36, 1);
             st_button(p, 9, "取消", bx + 180, y + 8, 160, 36, 0);
             g_text(bx, y + 64, "修改后：提示符、桌面顶栏、登录界面、窗口标题立即使用新用户名", p->dim);
-            ui_hint(bx, wy + wh - 32, "键盘输入  Backspace 删除  Enter 保存  Esc 取消编辑");
+            ui_hint(bx, wy + wh - 32, "输入 Backspace  Enter 保存  Esc 取消");
         } else {
             int y = by + 4;
             g_text(bx, y, "修改密码（普通用户 ", p->text); g_text(bx + 184, y, user_name, p->accent2); g_text(bx + 184 + g_len(user_name) * 8, y, "）", p->text);
@@ -105,11 +105,11 @@ static void app_settings(void) {
             st_button(p, 8, "保存新密码", bx, y + 6, 170, 36, 1);
             st_button(p, 9, "取消", bx + 190, y + 6, 160, 36, 0);
             g_text(bx, y + 62, "设置密码后开机需登录；写入磁盘 WCTSTORE 分区后重启仍然生效", p->dim);
-            ui_hint(bx, wy + wh - 32, "Tab / ↑↓ 切换输入框  键盘输入  Backspace 删除  Enter 下一步/保存  Esc 取消");
+            ui_hint(bx, wy + wh - 32, "Tab 切换输入框  Enter 下一步/保存  Esc 取消");
         }
         mouse_show();
         int c = ui_get_event();
-        if (c == EV_DRAG) continue;
+        if (c == EV_DRAG || c == EV_RESIZE) continue;
         int act = -1;
         if (c == EV_CLICK) {
             int mx = ui_click_x, my = ui_click_y;

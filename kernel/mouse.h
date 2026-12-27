@@ -57,7 +57,9 @@ static void mouse_show(void) {
     ms_cursor_paint(ms_cursor_x, ms_cursor_y);
 }
 static void mouse_move_to(int nx, int ny) {
-    int maxx = (int)fb_w - MS_W, maxy = (int)fb_h - MS_H;
+    /* allow the pointer hotspot to reach the outer edge pixels so window borders/title-bar
+     * buttons at the right and bottom screen edges stay clickable/resizable */
+    int maxx = (int)fb_w - 1, maxy = (int)fb_h - 1;
     if (maxx < 0) maxx = 0;
     if (maxy < 0) maxy = 0;
     if (nx < 0) nx = 0;
@@ -123,6 +125,7 @@ static void ui_close_reset(void) {
 /* draggable title-bar region of the top-most window (set by ui_window / terminal chrome) */
 static int ui_drag_x0 = -1, ui_drag_y0 = -1, ui_drag_x1 = -1, ui_drag_y1 = -1;
 static int win_x = 512, win_y = 384;   /* origin of the current window (updated by dragging) */
+static int win_w = 900, win_h = 580;   /* current window client size (WM updates these on resize) */
 static int ui_win_w, ui_win_h;         /* size of the current window */
 static void ui_drag_reset(void) { ui_drag_x0 = ui_drag_y0 = ui_drag_x1 = ui_drag_y1 = -1; }
 static void ui_drag_set(int x0, int y0, int x1, int y1) { ui_drag_x0 = x0; ui_drag_y0 = y0; ui_drag_x1 = x1; ui_drag_y1 = y1; }

@@ -41,7 +41,7 @@ static const WmApp wm_apps[APP_COUNT] = {
     { "时钟",   460, 520, 282, 104, 40, 0, "时钟窗口 (模拟 + 数字)",          "clock",    wm_ent_clock },
     { "系统",   700, 540, 162, 116, 48, 0, "系统信息 (关于)",                "system",   wm_ent_system },
     { "设置",   720, 560, 146, 92,  64, 0, "系统设置 (账户/密码/外观)",      "settings", wm_ent_settings },
-    { "帮助",   640, 520, 212, 150, 32, 0, "桌面帮助窗口",                   "help",     wm_ent_help },
+    { "帮助",   640, 560, 212, 150, 32, 0, "桌面帮助窗口",                   "help",     wm_ent_help },
 };
 
 /* ---- window canvas pool ---- */
@@ -68,6 +68,7 @@ static void wm_free_buf(u32 *p) {
 typedef struct {
     int used, app, arg, alive, waiting, minimized, launched;
     int x, y, w, h;
+    int maxed, rest_x, rest_y, rest_w, rest_h;
     u32 *buf;
     void *sp;
     int ev;
@@ -123,14 +124,16 @@ static void wm_blit(Win *w) {
     }
 }
 static void wm_save_ctx(Win *w) {
-    w->s_win_x = win_x; w->s_win_y = win_y; w->s_win_w = ui_win_w; w->s_win_h = ui_win_h;
+    w->s_win_x = win_x; w->s_win_y = win_y; w->s_win_w = w->w; w->s_win_h = w->h;
     w->s_cx0 = ui_close_x0; w->s_cy0 = ui_close_y0; w->s_cx1 = ui_close_x1; w->s_cy1 = ui_close_y1;
     w->s_cx20 = ui_close2_x0; w->s_cy20 = ui_close2_y0; w->s_cx21 = ui_close2_x1; w->s_cy21 = ui_close2_y1;
     w->s_dx0 = ui_drag_x0; w->s_dy0 = ui_drag_y0; w->s_dx1 = ui_drag_x1; w->s_dy1 = ui_drag_y1;
     w->s_gt_active = gt_active; w->s_cur_attr = cur_attr;
 }
 static void wm_load_ctx(Win *w) {
-    win_x = w->s_win_x; win_y = w->s_win_y; ui_win_w = w->s_win_w; ui_win_h = w->s_win_h;
+    win_x = w->s_win_x; win_y = w->s_win_y;
+    win_w = w->w; win_h = w->h;
+    ui_win_w = w->w; ui_win_h = w->h;
     ui_close_x0 = w->s_cx0; ui_close_y0 = w->s_cy0; ui_close_x1 = w->s_cx1; ui_close_y1 = w->s_cy1;
     ui_close2_x0 = w->s_cx20; ui_close2_y0 = w->s_cy20; ui_close2_x1 = w->s_cx21; ui_close2_y1 = w->s_cy21;
     ui_drag_x0 = w->s_dx0; ui_drag_y0 = w->s_dy0; ui_drag_x1 = w->s_dx1; ui_drag_y1 = w->s_dy1;
@@ -265,6 +268,83 @@ static int wm_resume(int slot, int ev) {
     wm_enter(slot);
     if (w->launched && !w->alive) { wm_close_slot(slot); return 0; }
     return 1;
+}
+
+/* ---- window geometry: free resize (edge/corner ghost frame) + maximize/restore ---- */
+static int wm_min_w(int app) {
+    switch (app) {
+    case APP_TERMINAL: return 420;
+    case APP_FILES:    return 400;
+    case APP_EDITOR:   return 480;
+    case APP_CALC:     return 340;
+    case APP_THEMES:   return 400;
+    case APP_MONITOR:  return 520;
+    case APP_CLOCK:    return 320;
+    case APP_SYSTEM:   return 560;
+    case APP_SETTINGS: return 560;
+    case APP_HELP:     return 580;
+    }
+    return 320;
+}
+static int wm_min_h(int app) {
+    switch (app) {
+    case APP_TERMINAL: return 260;
+    case APP_FILES:    return 280;
+    case APP_EDITOR:   return 300;
+    case APP_CALC:     return 420;
+    case APP_THEMES:   return 580;
+    case APP_MONITOR:  return 420;
+    case APP_CLOCK:    return 400;
+    case APP_SYSTEM:   return 520;
+    case APP_SETTINGS: return 440;
+    case APP_HELP:     return 520;
+    }
+    return 280;
+}
+static int wm_realloc_buf(Win *w, int ngw, int ngh) {
+    int nw = ngw + 2 * WM_PAD, nh = ngh + 2 * WM_PAD;
+    if (ngw <= 0 || ngh <= 0 || nw > DR_MAXW || nh > DR_MAXH) return 0;
+    int words = nw * nh;
+    int bi = -1;
+    for (int i = 0; i < wm_blk_n; i++)
+        if (&wm_pool[wm_blks[i].off] == w->buf) { bi = i; break; }
+    if (bi < 0 || wm_blks[bi].size < words) {
+        u32 *nb = wm_alloc(words);
+        if (!nb) return 0;              /* keep old geometry/buffer on OOM */
+        if (bi >= 0) wm_free_buf(w->buf);
+        w->buf = nb;
+    }
+    for (int i = 0; i < words; i++) w->buf[i] = WM_KEY;
+    w->w = ngw; w->h = ngh;
+    return 1;
+}
+static int wm_apply_geom(int slot, int nx, int ny, int nw, int nh, int ev) {
+    Win *w = &wm_wins[slot];
+    if (!w->used) return 0;
+    if (!wm_realloc_buf(w, nw, nh)) return 0;
+    w->x = nx; w->y = ny;
+    w->s_win_x = nx; w->s_win_y = ny; w->s_win_w = nw; w->s_win_h = nh;
+    if (w->alive && w->waiting) wm_resume(slot, ev);
+    return 1;
+}
+static void wm_toggle_max(int slot) {
+    Win *w = &wm_wins[slot];
+    if (!w->used) return;
+    int ok = 0;
+    if (!w->maxed) {
+        int nx = 0, ny = 38;
+        int nw = (int)fb_w, nh = (int)fb_h - 38 - 100;
+        int minw = wm_min_w(w->app), minh = wm_min_h(w->app);
+        if (nw < minw) nw = minw;
+        if (nh < minh) nh = minh;
+        w->rest_x = w->x; w->rest_y = w->y; w->rest_w = w->w; w->rest_h = w->h;
+        ok = wm_apply_geom(slot, nx, ny, nw, nh, EV_RESIZE);
+        if (ok) w->maxed = 1;
+    } else {
+        ok = wm_apply_geom(slot, w->rest_x, w->rest_y, w->rest_w, w->rest_h, EV_RESIZE);
+        if (ok) w->maxed = 0;
+    }
+    wm_repaint_all();
 }
 
 /* ---- floating dock: pinned apps/files + running apps, icon-only; red dot = running, red line = minimized ---- */
@@ -407,6 +487,63 @@ static void wm_repaint_all(void) {
     mouse_show();
 }
 
+/* ---- resize hit-testing & ghost-frame edge resize (2px flat outline, like drag) ---- */
+static int wm_resize_mode(Win *w, int mx, int my) {
+    int x0 = w->x, y0 = w->y, x1 = w->x + w->w - 1, y1 = w->y + w->h - 1;
+    if (mx < x0 - 5 || mx > x1 + 5 || my < y0 - 4 || my > y1 + 5) return 0;
+    int m = 0;
+    if (mx <= x0 + 5) m |= 1;
+    else if (mx >= x1 - 5) m |= 2;
+    if (my <= y0 + 3) m |= 4;
+    else if (my >= y1 - 5) m |= 8;
+    return m;
+}
+static int wm_max_hit(Win *w, int mx, int my) {
+    if (ui_is_xp()) {
+        int x0 = w->x + w->w - 66, x1 = w->x + w->w - 42;
+        int y0 = w->y + 10, y1 = w->y + 32;
+        if (w->app == APP_TERMINAL) { x0 = w->x + w->w - 66; x1 = w->x + w->w - 42; y0 = w->y + 11; y1 = w->y + 31; }
+        return mx >= x0 && mx <= x1 && my >= y0 && my <= y1;
+    }
+    int cx = w->x + (w->app == APP_TERMINAL ? 74 : 68);
+    int cy = w->y + (w->app == APP_TERMINAL ? 24 : 22);
+    return (mx - cx) * (mx - cx) + (my - cy) * (my - cy) <= 12 * 12;
+}
+static void wm_resize(int slot, int mx, int my, int mode) {
+    Win *w = &wm_wins[slot];
+    int minw = wm_min_w(w->app), minh = wm_min_h(w->app);
+    int ox = w->x, oy = w->y, ow = w->w, oh = w->h;
+    int rx1 = ox + ow, by1 = oy + oh;
+    int nx = ox, ny = oy, nw = ow, nh = oh;
+    int H = (int)fb_h, W = (int)fb_w;
+    int docktop = H - 100;
+    dr_x = ox; dr_y = oy; dr_w = ow; dr_h = oh;
+    mouse_hide(); ms_enabled = 1;
+    dr_save(); dr_draw(); mouse_show();
+    for (;;) {
+        input_poll();
+        int tx0 = ox, ty0 = oy, tx1 = rx1, ty1 = by1;
+        if (mode & 1) { tx0 = ms_x; if (tx0 < 0) tx0 = 0; if (tx0 > rx1 - minw) tx0 = rx1 - minw; }
+        if (mode & 2) { tx1 = ms_x + 1; if (tx1 > W) tx1 = W; if (tx1 < ox + minw) tx1 = ox + minw; }
+        if (mode & 4) { ty0 = ms_y; if (ty0 < 38) ty0 = 38; if (ty0 > by1 - minh) ty0 = by1 - minh; }
+        if (mode & 8) { ty1 = ms_y + 1; if (ty1 > docktop) ty1 = docktop; if (ty1 < oy + minh) ty1 = oy + minh; }
+        nx = tx0; ny = ty0; nw = tx1 - tx0; nh = ty1 - ty0;
+        if (nx != dr_x || ny != dr_y || nw != dr_w || nh != dr_h) {
+            mouse_hide(); dr_restore();
+            dr_x = nx; dr_y = ny; dr_w = nw; dr_h = nh;
+            dr_save(); dr_draw(); mouse_show();
+        }
+        if (!(ms_btn & 1)) break;
+        __asm__ volatile("pause");
+    }
+    mouse_hide(); dr_restore();
+    ms_click_x = -1;
+    if (nx != ox || ny != oy || nw != ow || nh != oh) {
+        wm_apply_geom(slot, nx, ny, nw, nh, EV_RESIZE);
+        w->maxed = 0;
+    }
+    wm_repaint_all();
+}
 /* ---- ghost-frame window drag (2px flat accent outline while dragging) ---- */
 static void wm_drag(int slot, int cx, int cy) {
     Win *w = &wm_wins[slot];
@@ -540,11 +677,28 @@ static void wm_click(int mx, int my) {
     int slot = wm_win_at(mx, my);
     if (slot >= 0) {
         Win *w = &wm_wins[slot];
+        static int tb_slot = -1; static u64 tb_t;
         int close_hit = wm_close_rect_hit(w, mx, my);
-        int drag_hit = (!close_hit) && wm_drag_rect_hit(w, mx, my);
+        int max_hit = (!close_hit) && wm_max_hit(w, mx, my);
+        int rmode = (!close_hit && !max_hit) ? wm_resize_mode(w, mx, my) : 0;
+        int drag_hit = (!close_hit && !max_hit && !rmode) && wm_drag_rect_hit(w, mx, my);
         int was_focus = (wm_focus == slot);
         if (!was_focus) { wm_raise(slot); wm_repaint_all(); }
-        if (drag_hit) { wm_drag(slot, mx, my); return; }
+        if (max_hit) { wm_toggle_max(slot); return; }
+        if (rmode) { wm_resize(slot, mx, my, rmode); return; }
+        if (drag_hit) {
+            u64 now = desk_rdtsc();
+            if (tb_slot == slot && desk_ms_ticks(now - tb_t) < 430) {
+                tb_slot = -1;
+                wm_toggle_max(slot);
+                return;
+            }
+            tb_slot = slot; tb_t = now;
+            if (w->maxed) return;             /* double-click restores; single drag ignored while maximized */
+            wm_drag(slot, mx, my);
+            return;
+        }
+        tb_slot = -1;
         ui_click_x = mx; ui_click_y = my;
         wm_resume(slot, EV_CLICK);
         if (wm_wins[slot].used) {
@@ -720,20 +874,23 @@ static void wm_context_menu(int mx, int my) {
     if (slot >= 0) {
         Win *w = &wm_wins[slot];
         int app = w->app;
-        const char *items[5] = { "最小化", "关闭窗口", "关闭其他窗口", "显示桌面" };
+        const char *items[5] = { w->maxed ? "还原窗口" : "最大化", "最小化", "关闭窗口", "关闭其他窗口", "显示桌面" };
         wm_repaint_all();
-        int r = wm_ctx_run(wm_apps[app].title, items, 4, mx, my);
+        int r = wm_ctx_run(wm_apps[app].title, items, 5, mx, my);
         if (r == 0) {
-            if (w->minimized == 0 && wm_focus == slot) { w->minimized = 1; wm_focus = wm_top(1); }
+            wm_toggle_max(slot);
+            return;
         } else if (r == 1) {
-            wm_close_slot(slot); proc_kill_name(wm_apps[app].pname);
+            if (w->minimized == 0 && wm_focus == slot) { w->minimized = 1; wm_focus = wm_top(1); }
         } else if (r == 2) {
+            wm_close_slot(slot); proc_kill_name(wm_apps[app].pname);
+        } else if (r == 3) {
             for (int i = 0; i < WM_MAX; i++) if (wm_wins[i].used && i != slot) {
                 proc_kill_name(wm_apps[wm_wins[i].app].pname);
                 wm_close_slot(i);
             }
             wm_focus = slot; wm_raise(slot);
-        } else if (r == 3) {
+        } else if (r == 4) {
             for (int i = 0; i < WM_MAX; i++) if (wm_wins[i].used) wm_wins[i].minimized = 1;
             wm_focus = -1;
         }

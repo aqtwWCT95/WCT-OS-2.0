@@ -83,8 +83,8 @@ static int draw_text_box(int x, int y, int maxw, int maxh, const char *s, int le
 static void draw_desktop(void);   /* defined in desktop.h */
 
 /* ---- window dragging: modern minimalist 2px ghost outline (no fill) follows the mouse ---- */
-#define DR_MAXW 1100
-#define DR_MAXH 820
+#define DR_MAXW 2560
+#define DR_MAXH 1600
 static u32 dr_top[2][DR_MAXW], dr_bot[2][DR_MAXW], dr_left[2][DR_MAXH], dr_right[2][DR_MAXH];
 static int dr_x, dr_y, dr_w, dr_h;
 static void dr_put(int x, int y, u32 c) { if (x >= 0 && y >= 0 && (u32)x < fb_w && (u32)y < fb_h) fb_pixel(x, y, c); }

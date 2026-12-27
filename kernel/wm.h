@@ -8,7 +8,7 @@
 #define WM_MAX 6
 #define WM_PAD 16
 #define WM_STACK (112 * 1024)
-#define WM_POOL_WORDS (3 * 1024 * 1024)   /* 12 MiB window-canvas pool */
+#define WM_POOL_WORDS (4 * 1024 * 1024)   /* 16 MiB window-canvas pool (fits a maximized 1080p window + other apps) */
 #define WM_KEY 0x00FF00FEu                 /* transparent key colour in window canvases */
 
 enum { APP_TERMINAL = 0, APP_FILES, APP_EDITOR, APP_CALC, APP_THEMES, APP_MONITOR, APP_CLOCK, APP_SYSTEM, APP_SETTINGS, APP_HELP, APP_COUNT };
@@ -235,7 +235,8 @@ static int wm_open(int app, int arg) {
     w->used = 1; w->alive = 1; w->app = app; w->arg = arg;
     w->buf = buf; w->w = wm_apps[app].w; w->h = wm_apps[app].h;
     int cascade = (wm_nz % 3) * 28;
-    w->x = wm_apps[app].dx + cascade; w->y = wm_apps[app].dy + cascade;
+    w->x = ((int)fb_w - w->w) / 2 + cascade;
+    w->y = ((int)fb_h - w->h) / 2 - 24 + cascade;
     int maxx = (int)fb_w - w->w; if (maxx < 0) maxx = 0;
     int maxy = (int)fb_h - 106 - w->h; if (maxy < 40) maxy = 40;
     if (w->x > maxx) w->x = maxx; if (w->x < 0) w->x = 0;

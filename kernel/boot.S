@@ -12,7 +12,7 @@ mb2_start:
     .align 8
     .word 5, 0
     .long 20
-    .long 1024, 768, 32
+    .long 1920, 1080, 32
     .align 8
     .word 0, 0
     .long 8

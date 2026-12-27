@@ -4,8 +4,8 @@
 #ifndef WCT_GTERM_H
 #define WCT_GTERM_H
 
-#define GT_MAXR 40
-#define GT_MAXC 128
+#define GT_MAXR 64
+#define GT_MAXC 240
 static int gt_active;
 static int gt_cols, gt_rows, gt_cx, gt_cy;
 static int gt_ox, gt_oy;

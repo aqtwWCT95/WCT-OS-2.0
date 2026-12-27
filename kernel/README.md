@@ -5,8 +5,8 @@
 ## 源码结构（kernel/）
 | 文件 | 职责 |
 |---|---|
-| `boot.S` | Multiboot2 头（1024x768x32，GRUB 可回退 800x600 等模式并保留帧缓冲）+ 32→64 位长模式引导 + 自建页表/GDT + SYSCALL 入口与 `lx_enter`/退出跳板 + 协程切换 `wct_ctx_switch`（Windows x64 ABI，保存 rbp/rbx/rdi/rsi/r12-r15） |
-| `kernel.c` | 内核核心：帧缓冲层支持 32/24/16bpp、任意 RGB 位域、物理分辨率自适应缩放（逻辑画布 ≥1024x768 并保持物理宽高比，`fb_pixel/fb_fill/fb_scroll/fb_getpx`）、`mm_ensure_mapped` 动态恒等映射（支持 >4GB 的 PCIe/USB BAR）；离屏渲染目标 `rt_set/rt_clear`、VGA 文本回退、11 套控制台主题、原生控制台光标闪烁、CMOS RTC、PS/2 键鼠 + USB HID 输入轮询（`input_poll`/`ui_get_event`）、UTF-8 控制台输出、`kprintf`、Multiboot2 解析与帧缓冲参数日志、`kernel_main`（`store_boot_load()` 挂载持久分区 → 未设密码 `user` 直进桌面；之后 多窗口桌面 ↔ 原生终端 ↔ 注销回登录） |
+| `boot.S` | Multiboot2 头（首选 1920x1080x32；GRUB `gfxmode` 依次回退 1600x900/1366x768/1024x768/800x600/auto 并保留帧缓冲）+ 32→64 位长模式引导 + 自建页表/GDT + SYSCALL 入口与 `lx_enter`/退出跳板 + 协程切换 `wct_ctx_switch`（Windows x64 ABI，保存 rbp/rbx/rdi/rsi/r12-r15） |
+| `kernel.c` | 内核核心：帧缓冲层支持 32/24/16bpp、任意 RGB 位域；≥1024x768 时使用原生 1:1 逻辑分辨率（1920x1080/2560x1440 清晰点对点，窗口/终端/Dock/壁纸随分辨率自适应），更小面板（如 800x600）按宽高比缩放到 1024x768 逻辑画布（`fb_pixel/fb_fill/fb_scroll/fb_getpx`）、`mm_ensure_mapped` 动态恒等映射（支持 >4GB 的 PCIe/USB BAR）；离屏渲染目标 `rt_set/rt_clear`、VGA 文本回退、11 套控制台主题、原生控制台光标闪烁、CMOS RTC、PS/2 键鼠 + USB HID 输入轮询（`input_poll`/`ui_get_event`）、UTF-8 控制台输出、`kprintf`、Multiboot2 解析与帧缓冲参数日志、`kernel_main`（`store_boot_load()` 挂载持久分区 → 未设密码 `user` 直进桌面；之后 多窗口桌面 ↔ 原生终端 ↔ 注销回登录） |
 | `pci.h` | PCI/PCIe 驱动基础：CF8/CFC 配置空间读写、`pc_enable`（MEM+BUSMASTER）、`pc_bar_mem`（兼容 32/64 位 BAR）、全总线（0..255）class 扫描与设备日志（AHCI/IDE、xHCI、网卡等） |
 | `usb.h` | USB 驱动：xHCI 控制器（PCI class 0C/03/30 扫描、LEGSUP BIOS/OS 握手、64 个 scratchpad、命令/事件环、任意端口数、FSE/HS/LS 设备枚举）+ USB HID boot 键盘/鼠标（复合设备多接口、PS/2 set1 映射）+ USB Bulk-Only 大容量存储（SCSI INQUIRY/READ CAPACITY/READ(10)/WRITE(10)，512 字节扇区，供 U 盘启动时挂载 `WCTSTORE` 持久分区）；中断不可用时全部轮询 |
 | `proc.h` | 用户态与真实任务表：`cur_uid`、`sudo_depth`、可改账户 `user_name/user_pass`（默认 `user` / 空密码，root 密码 root）、`uname_of()`、`uname_valid()`；`Task tasks[16]`，`proc_init/app_start/app_end/set/find/find_name/kill_name/cleanup_apps/count` |
@@ -79,7 +79,7 @@ beep sleep rand ping ifconfig dhcp mpy linux native lxrun reboot poweroff
 - **Windows 软件兼容层**：内核内尚未实现 PE 加载；`.wct` 脚本窗口 API 由 `run`/`pkg`/`api` 对应。
 - `lxrun`（运行静态 Linux ELF，如 busybox）在进程收尾阶段仍会崩溃，Linux 兼容层未完全修好。
 - **持久化存储的支持范围**：`disk.h` 支持 AHCI（SATA，含 64 位 ABAR）、旧 IDE PIO 和 xHCI USB 大容量存储（Bulk-Only Transport，512 字节扇区 U 盘，最多 4 个），无 NVMe 驱动，不支持 USB Hub 下的子设备。镜像尾部自带 `WCTSTORE` 分区；从 SATA 盘或 U 盘本身启动都能识别并持久保存，只有所有存储驱动均未找到分区时才退回纯内存。其余 1 MiB 存储分区之外的分区不可见，文件仍为 ramfs 语义（最多 16 项、单文件 1 KB）。
-- **输入/显示兼容性**：键鼠支持 xHCI 根端口上的 USB HID boot 键盘/鼠标（含复合接收器）与 PS/2 8042 回退；不支持 EHCI/UHCI 老控制器与 USB Hub 级联。显示支持 32/24/16bpp GOP 帧缓冲并按物理分辨率与宽高比自动缩放。VRAM/MMIO 位于 4GB 以上时通过动态 2MiB 页映射访问。
+- **输入/显示兼容性**：键鼠支持 xHCI 根端口上的 USB HID boot 键盘/鼠标（含复合接收器）与 PS/2 8042 回退；不支持 EHCI/UHCI 老控制器与 USB Hub 级联。显示原生支持 1920x1080x32（含最大化全屏终端、窗口拖动/缩放，幽灵框缓存上限 2560x1600），并兼容 1600x900/1366x768/1024x768/800x600 的 32/24/16bpp GOP 帧缓冲；小于 1024x768 时按宽高比缩放。VRAM/MMIO 位于 4GB 以上时通过动态 2MiB 页映射访问。
 - 窗口为**协同式**多窗口（最多 6 个，终端单实例，支持拖动、四边/四角自由缩放与最大化/还原，无重叠透明），协程在 ring0 内切换，并非 CPU ring3 抢占式调度；用户态为账户+权限+真实任务表。
 - 账户名/密码/主题/壁纸/图标位置随 `StoreImg` 快照持久化（写盘成功后重启保留）；只有找不到 `WCTSTORE` 分区时才退回纯内存，重启恢复默认（user/无密码、root/root、rainbow 主题、星空壁纸、标准网格）。
 - 桌面图标重命名仅限用户自己的文件夹/文件（root 属主的 home、docs、readme.txt 等只读项不显示重命名，只能以 root 登录操作）；输入对话框只支持 ASCII 键盘输入（QEMU/实体键盘），中文文件名请用终端或使用默认中文名创建。

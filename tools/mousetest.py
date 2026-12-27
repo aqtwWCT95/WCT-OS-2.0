@@ -23,7 +23,7 @@ def launch():
     if not os.environ.get("WCT_NO_IDE"):
         args += ["-drive", "file=test/wctk.img,format=raw,if=ide"]
     args += ["-nic", os.environ.get("WCT_NIC", "user,model=e1000"),
-            "-display", "none", "-vga", "std", "-serial", "file:test/ser.txt",
+            "-display", "none", "-serial", "file:test/ser.txt"] + (os.environ.get("WCT_VGA", "-vga std").split()) + [
             "-monitor", "tcp:127.0.0.1:%d,server,nowait" % HMP_PORT,
             "-qmp", "tcp:127.0.0.1:%d,server,nowait" % QMP_PORT,
             "-boot", "order=c", "-no-reboot"]

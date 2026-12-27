@@ -607,10 +607,12 @@ static void vga_mode3(void) {
 
 /* ---------- kernel entry ---------- */
 static void fb_setup_layout(void) {
-    /* Keep the UI comfortable on any real monitor: logical canvas keeps 4:3 minimums
-     * (1024x768) and grows horizontally/vertically with the real aspect ratio, then all
-     * drawing is scaled to the physical linear framebuffer. */
-    if ((u64)fb_pw * 3 >= (u64)fb_ph * 4) {
+    /* Native 1:1 UI on any framebuffer at least 1024x768 (crisp 1920x1080/2560x1440 etc.);
+     * only smaller panels (e.g. 800x600) use the scaled 1024x768 logical canvas. */
+    if (fb_pw >= 1024 && fb_ph >= 768) {
+        fb_w = fb_pw;
+        fb_h = fb_ph;
+    } else if ((u64)fb_pw * 3 >= (u64)fb_ph * 4) {
         fb_h = 768;
         fb_w = (u32)(((u64)fb_pw * 768 + fb_ph / 2) / fb_ph);
         if (fb_w < 1024) fb_w = 1024;

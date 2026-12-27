@@ -1,0 +1,26 @@
+# build outputs and local workspace
+build/
+build_kernel/
+dist/
+test/
+third_party/
+k01_boot.ppm
+debug.log
+*.o
+*.pe
+*.elf
+*.img
+
+# GRUB standalone staging (regenerate with build-usb.ps1)
+boot_k/esp/
+!boot_k/grub.cfg
+!boot_k/grub_font.pf2
+
+# Linux runtime downloads / generated staging (fetch_rootfs.py + build scripts rebuild them)
+linux/rootfs/
+linux/kernel/
+linux/compat-dl/
+linux/initrd.img
+linux/esp/wct/
+linux/esp/EFI/
+linux/esp/compat/apps/

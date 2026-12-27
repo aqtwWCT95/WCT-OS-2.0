@@ -1,0 +1,74 @@
+# WCT OS 2.0 (Kernel 1.0, native Multiboot2)
+
+在 WCT-OS LTS 1.0 基础上做的 2.0 大版本：从 UEFI 应用改为**自带内核的完整操作系统**，GRUB2 以 Multiboot2 加载，进入长模式后不再调用任何 UEFI Boot/Runtime Services；保留并升级了原版的桌面图标、多主题、幽灵框拖窗、终端命令体验与用户态/进程表，界面改为 32 位真彩色的现代极简风格，源码按职责拆分为多个头文件（不再有单个巨型 main.c）。
+
+## 源码结构（kernel/）
+| 文件 | 职责 |
+|---|---|
+| `boot.S` | Multiboot2 头（1024x768x32）+ 32→64 位长模式引导 + 自建页表/GDT + SYSCALL 入口与 `lx_enter`/退出跳板 + 协程切换 `wct_ctx_switch`（Windows x64 ABI，保存 rbp/rbx/rdi/rsi/r12-r15） |
+| `kernel.c` | 内核核心：帧缓冲像素/矩形绘制、离屏渲染目标 `rt_set/rt_clear`（窗口画布重定向）、VGA 文本回退、11 套控制台主题与字符属性（第 11 套为「怀旧主题」，`THEME_XP`，切换时自动配对怀旧蓝天壁纸）、原生控制台反色块光标与闪烁（`con_cursor_*`）、CMOS RTC、PS/2 键盘、PS/2 鼠标、事件轮询（`input_poll`/`ui_get_event`，`wm_active` 时让出协程）、UTF-8 控制台输出、`kprintf`、Multiboot2 解析、`kernel_main`（`store_boot_load()` 挂载持久分区 → 未设密码时以 `user` 直接进桌面，设了密码才显示登录界面；之后 多窗口桌面 ↔ 全屏原生终端 ↔ 注销回登录） |
+| `proc.h` | 用户态与真实任务表：`cur_uid`、`sudo_depth`、可改账户 `user_name/user_pass`（默认 `user` / 空密码，root 密码 root）、`uname_of()`、`uname_valid()`；`Task tasks[16]`，`proc_init/app_start/app_end/set/find/find_name/kill_name/cleanup_apps/count` |
+| `disk.h` | 磁盘驱动：AHCI（PCI 扫描 class 01/06 → ABAR，SATA 端口 0..7，命令表/PRDT，READ/WRITE DMA EXT）+ 旧 IDE PIO 备用；`dk_read/dk_write` 按 128 扇区分块；GPT 扫描找到首扇区带 `WCTSTORE2` magic 的分区 → `dk_store_dev/dk_store_lba/dk_store_ok` |
+| `store.h` | 持久化快照 `StoreImg`（magic/ver/ramfs_n/RamFile[16]/user_name/user_pass/cur_theme/ui_wp/图标布局[48]/csum，约 17.8 KB，40 扇区对齐暂存缓冲）；由 `desktop.h` 的 `store_boot_load/store_poll/store_sync` 读写 |
+| `gfx.h` | 真彩图形库：混色、圆角/渐变矩形、圆、直线、UTF-8 文本（`g_text`/`g_len`）、放大文字；包含 `zhfont.h` |
+| `zhfont.h` | 16x16 点阵中文字库：完整 GB2312（6763 汉字 + 符号）共 7447 字形 |
+| `mouse.h` | PS/2 鼠标：3 字节数据包、12x19 箭头指针精灵、关闭命中区、**窗口拖动区寄存器**（`ui_drag_set/hit/reset`）与窗口坐标 `win_x/win_y/ui_win_w/ui_win_h` |
+| `gterm.h` | 窗口内终端仿真器（字符网格 + 光标 + 滚动 + 闪烁/抑制绘制 `gt_blink`/`gt_suppress`） |
+| `ramfs.h` | **层级内存文件系统**：0 号索引为根目录 `/`，`RamFile{name,data[1024],size,is_dir,parent,uid}`，16 项；支持相对/绝对路径、`mkdir/touch/write/rm/cp`、owner 权限（仅 root 或属主可改删；`home`、`docs`、`readme.txt` 属 root → 只读，演示 `sudo`） |
+| `palette.h` | 11 套真彩 UI 调色板（与内核主题一一对应；含 XP Luna 配色的怀旧主题：蓝 `#0054E3`、米色客户区、绿色开始色）与 `ui_is_xp()` 判定 |
+| `wallpaper.h` | 4 种壁纸：starry night、neon grid、soft gradient、**怀旧蓝天（Windows XP "Bliss" 风格：深蓝天空、白云、远处青绿山脊、阳光草地大山坡）**；`wp_cycle()` 负责循环切换，怀旧主题锁定该壁纸 |
+| `icons.h` | 9 个圆角渐变磁贴图标（终端/文件/编辑器/计算器/主题/监视器/时钟/系统/**设置**）+ `draw_fs_icon()` 桌面文件夹/文本文档图标 |
+| `widgets.h` | 圆角窗口框架（阴影/标题栏/关闭提示）、**幽灵框拖动** `ui_drag_run()`（按住标题栏拖出 2px 浅色极简边框，松手后窗口落到新位置并重绘）、文本盒排版、数字格式化 |
+| `terminal_gui.h` | Ubuntu GNOME 风格 GUI 终端（深紫底、红黄绿按钮、Tango 配色、动态标题 `wct-os@用户: 路径 - WCT 终端`、可拖动、`native` 进入全屏原生终端、`exit` root 时降回 wct95） |
+| `apps.h` | 9 个图形应用（均可作为多窗口协程运行）：Terminal、Files、Editor、Calculator、Themes、Monitor、Clock、System、**设置（修改用户名/修改密码/主题/壁纸/锁定屏幕/注销登录）**；原桌面帮助改为 `app_help` |
+| `shell.h` | `wctsh`：**56 条命令**（含 `users/passwd/rename/lock/logout`）、动态用户名提示符、真实 `ps`、路径化文件命令、Tab 补全、历史、**淡蓝色行内命令建议（→/End 接受）+ 原生块光标闪烁**、`gui`/`native`/`desk`、全屏原生终端 `run_terminal()` |
+| `desktop.h` | 桌面：壁纸 + 图标网格（9 应用 + ramfs 根目录文件夹/文件实时显示）+ 顶栏（`wct-os@用户`、主题/壁纸可点）+ **图标双击打开 / 长按 420ms 幽灵框拖动改位置 / 右键菜单**；多窗口合成主循环 `desktop_loop()`、返回码 1=原生终端 3=注销/锁屏；**持久化粘合层**：`store_boot_load()`（`dk_init()` 后读回快照并校验 CRC，恢复 ramfs/账户/主题/壁纸/图标坐标）、`store_poll()`（比较 live 与快照，有差异即写回，桌面每秒 tick、右键菜单后、终端每条命令后、设置修改后调用）、`store_sync()`（注销/关机/重启前强制写盘） |
+| `wm.h` | **多窗口管理器（协同式协程，最多 6 窗，终端单实例）**：每窗独立离屏画布（12 MiB 池）、112 KB 协程栈、z 序/焦点/最小化、**悬浮 Dock**（图标化无文字；默认固定 终端/文件/设置/帮助，可右键桌面应用或文件固定/取消固定并持久化到 WCTSTORE；运行中显示红点、最小化隐藏显示红线；点击打开/切换/最小化；Dock 正下方独立红色关机按钮）、窗口幽灵框拖动、每秒 tick（时钟窗刷新/终端光标闪烁/`store_poll()` 存盘）、**紧凑右键菜单**（桌面/图标/窗口标题区/Dock 图标，图标右键可重命名/删除/固定，系统应用图标只有打开/固定/刷新）、模态输入对话框（新建/重命名） |
+| `settings.h` | 设置应用：账户信息、修改用户名（2-16 位字母数字_-、不能为 root）、修改密码（当前/新/确认三栏，未设密码时当前密码留空即可）、主题/壁纸切换、锁定屏幕、注销登录；修改后立即 `store_poll()` 写入磁盘并提示是否已持久化 |
+| `auth.h` | 图形登录界面：用户名 + 密码两栏（Tab/上下切换、鼠标可点输入框与登录按钮），校验 root/root 或 user_name/user_pass，错误提示；默认账户 `user` 未设密码时开机跳过本界面直接进桌面，设置密码后（或注销/锁屏后）才显示 |
+| `lxabi.h` | 原生 Linux x86-64 ABI 兼容层（ELF64 加载器 + SYSCALL 分发，加载 busybox-static 模块） |
+| `font8x16.h` / `zhfont.h` | ASCII 8x16 字体 / GB2312 点阵 |
+| `linker-pe.ld` + `tools/pe2elf.py` | MinGW 无 ELF ld：PE 链接后转 Multiboot2 ELF64 |
+
+构建：`powershell -File build-kernel.ps1` → `dist/WCT-OS-kernel.elf`，再用 `grub-mkstandalone` 打进 `boot_k/esp/EFI/BOOT/BOOTX64.EFI`，最后 `python linux\make_wct_image.py boot_k\esp dist\WCT-OS-2.0-USB.img 64`（GPT 两个分区：ESP FAT32 + 尾部 1 MiB `WCTSTORE` 持久分区，首扇区 magic `WCTSTORE2`，快照从下一扇区开始）。
+
+## 桌面操作
+- **开机与账户**：默认普通账户 `user`（uid 1000）**未设密码，开机不拦截、直接进桌面**；管理员 `root` 密码 `root`。在 设置 应用或终端 `passwd <新密码>` 设了密码后，下次开机（或注销/锁屏）才出现图形登录界面；顶部/提示符始终显示 `wct-os@用户名`。未检测到 `WCTSTORE` 分区时退回纯内存模式，照常可用但不保存。
+- **持久化存储**：GPT 尾部 `WCTSTORE` 分区保存 `StoreImg` 快照（ramfs 文件/目录、用户名/密码、主题、壁纸、桌面图标位置），带 CRC 校验；每秒 tick、右键菜单操作后、终端每条命令后、设置修改后自动写回，注销/关机/重启前强制 `store_sync()`；重启后文件、账户、主题、图标位置全部保留（QEMU 用 `if=ide` 即 AHCI，实测通过）。
+- **悬浮 Dock**：底部居中玻璃质感圆角条，只显示图标不显示文字；默认固定 终端/文件/设置/帮助，右键桌面应用或文件可固定到任务栏/取消固定（存入 WCTSTORE，重启保留）；右键 Dock 图标可取消固定/关闭应用；运行中图标右下角红点，全部窗口隐藏时改为图标下方红线；红色电源按钮独立悬浮在 Dock 正下方，点击先保存再关机；开始菜单已移除。
+- **鼠标**：移动指针；**双击桌面图标打开应用/文件夹/文件**（单击只选中）；**长按图标约 0.42 秒进入拖动**——2px 单色极简幽灵框跟随鼠标，松手后图标停在新位置；**右键菜单**为紧凑面板：桌面右键（新建文件夹/新建文件/刷新桌面/切换主题/切换壁纸/打开终端/系统设置/显示桌面/帮助）、用户文件夹/文件图标右键（打开/重命名/删除/刷新桌面，**系统应用图标没有改名和删除**，只有打开/刷新桌面）、窗口标题区右键（最小化/关闭窗口/关闭其他窗口/显示桌面）；**按住窗口标题栏拖动**同样为 2px 幽灵框；关闭只认右上角 `×`（或 `Esc` / 终端红点）
+- **多窗口**：最多同时 6 个窗口（终端单实例，再次打开会置顶），每个窗口通过悬浮 Dock 的应用图标切换/最小化/还原（同应用多开时再次点击 Dock 图标恢复或隐藏其窗口），窗口各自保留状态与进程表条目，关闭窗口会清理对应任务
+- **壁纸/主题**：`T` 切 11 套主题（顺序 … candy → 怀旧主题 → ubuntu；`theme` 命令也支持 `theme 怀旧主题` / `theme xp` / `theme 怀旧`）、`W` 切 4 种壁纸（怀旧主题下锁定为怀旧蓝天），也可直接鼠标点击顶栏“主题/壁纸”区域或使用设置应用/右键菜单。**怀旧主题**为 Windows XP Luna 风格：顶栏/任务栏蓝色渐变、绿色 WCT 开始按钮、蓝色渐变标题栏 + 红色 X 关闭按钮、米色窗口与经典按钮；进入该主题自动切到 Bliss 风格壁纸，切走时恢复星空壁纸
+- **中文**：界面、终端、文件内容全部为中文，UTF-8 + 完整 GB2312 点阵
+- 方向键 / Tab 移动图标光标，Enter / 空格 / 数字键 1-9 打开应用（键盘方式保留）
+- **用户态**：默认 `user(uid 1000)`；终端内 `sudo su` 或 `sudo -i` 提权成 root，提示符变 `wct-os@root:~#`，`exit` 降回普通用户；`sudo <命令>` 单条提权；设置应用或 `rename <新名>`、`passwd <新密码>` 可改普通用户名/密码；属 root 的 `readme.txt`、`docs` 等需 sudo 才能改写
+- **原生终端**：GUI 终端输入 `native` 退出到全屏文本终端，输入 `desk` 或 `gui` 返回图形桌面；原生终端里 `exit` 直接回桌面
+- **桌面文件**：终端 `mkdir 文件夹`、`touch 文件`、`write 文件 内容`，或桌面右键“新建文件夹/新建文件”，或对用户图标右键“重命名/删除”，桌面图标立即更新；双击文件夹用 Files 进入，双击文件用 Files 查看内容，`edit` 打开编辑器
+- **终端增强（GUI 终端与原生终端都有）**：光标块闪烁；输入时在光标后显示**淡蓝色行内命令建议**（只匹配首词，如输入 `ec` 显示 `ho`），按 `→` 或 `End` 接受整条命令，继续输入其它字母忽略；Tab 补全、↑↓ 历史仍保留
+- **作者显示**：登录界面、系统信息窗口、桌面/帮助等处统一显示为 `aqtwWCT95 个人开发者`（不再出现工作室字样）
+
+## Shell 命令（56 条）
+```
+help clear echo banner ver neofetch about date time uptime hw mem [free] cpu font
+ls cd pwd cat write new touch cp rm mkdir edit run
+theme calc history log ps pid kill pkg api apps
+whoami id users passwd rename lock logout sudo su uname gui desk exit
+beep sleep rand linux native lxrun reboot poweroff
+```
+- `ps` 读取 `proc.h` 实时任务表（运行应用时 PID/内存/状态实时变化）；`kill` 普通用户不能杀 PID≤3，`sudo kill` 可
+- `ls` 按当前目录列出类型/权限/属主/名称；`cd`、`pwd` 支持 `..` 与绝对路径
+- 行编辑：Tab 补全（命令/路径/主题名）、↑↓ 历史、←→/Home/End/Del、Ctrl+L 清屏
+- ramfs 初始内容（根目录，属主）：`home`(root, 空目录)、`docs`(root, 空目录)、`readme.txt`(root 只读)、`hello.txt`(user/普通用户)、`note.txt`(普通用户)；挂载了 `WCTSTORE` 分区时，所有改动（含新建文件/文件夹、改名、编辑保存）均写回磁盘，重启保留
+- `edit [file]` 打开 GUI 编辑器；`run <脚本>` 逐行执行 ramfs 脚本；`pkg`、`api` 保留脚本包/系统 API
+
+## 已知问题 / 未完成
+- **Windows 软件兼容层**：内核内尚未实现 PE 加载；`.wct` 脚本窗口 API 由 `run`/`pkg`/`api` 对应。
+- `lxrun`（运行静态 Linux ELF，如 busybox）在进程收尾阶段仍会崩溃，Linux 兼容层未完全修好。
+- **持久化存储的支持范围**：`disk.h` 只有 AHCI（SATA）和旧 IDE PIO 两种控制器驱动，无 xHCI/USB 存储驱动、无 NVMe 驱动。镜像尾部自带 `WCTSTORE` 分区，用 SATA/IDE 磁盘或 QEMU `if=ide`（q35 AHCI）启动时能识别并持久保存；若实体机仅通过 U 盘且固件只暴露 xHCI，内核找不到该分区时会退回内存 ramfs（系统照常可使用，只是掉电不保存）。其余 1 MiB 存储分区之外的分区不可见，文件仍为 ramfs 语义（最多 16 项、单文件 1 KB）。
+- 窗口为**协同式**多窗口（最多 6 个，终端单实例，无重叠透明与最大化/缩放），协程在 ring0 内切换，并非 CPU ring3 抢占式调度；用户态为账户+权限+真实任务表。
+- 账户名/密码/主题/壁纸/图标位置随 `StoreImg` 快照持久化（写盘成功后重启保留）；只有找不到 `WCTSTORE` 分区时才退回纯内存，重启恢复默认（user/无密码、root/root、rainbow 主题、星空壁纸、标准网格）。
+- 桌面图标重命名仅限用户自己的文件夹/文件（root 属主的 home、docs、readme.txt 等只读项不显示重命名，只能以 root 登录操作）；输入对话框只支持 ASCII 键盘输入（QEMU/实体键盘），中文文件名请用终端或使用默认中文名创建。
+- i386-pc/BIOS 引导未打包；仅 UEFI 启动。
+- 编辑器可显示中文，键盘只能输入 ASCII（无中文输入法）。
+- 目标机需 **UEFI 启动、关闭 Secure Boot**，显卡需支持 1024x768 以上 GOP 帧缓冲。
+- U 盘写入：`dd if=dist\WCT-OS-2.0-USB.img of=\\.\PhysicalDriveN bs=4M`（管理员 PowerShell，先 `Get-Disk` 确认盘号，2GB U 盘足够）。

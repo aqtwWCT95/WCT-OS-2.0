@@ -1,0 +1,543 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+"""
+wct-pkg - WCT-LCS offline .deb software manager for the WCT-OS Linux subsystem.
+
+  wct-pkg                  same as: wct-pkg list
+  wct-pkg list
+  wct-pkg info NAME
+  wct-pkg install NAME | FILE.deb ...
+  wct-pkg remove NAME
+  wct-pkg files NAME
+  wct-pkg restore [--quiet]   (called by /init on every Linux boot)
+
+Layout
+  /fat/compat/repo          offline repository (index.txt + *.deb), on FAT32
+  /fat/compat/apps          persistent state: installed.list (+ local/ debs)
+  /opt/wct-apps/<name>      extracted package root (RAM, rebuilt each boot)
+  /opt/wct-apps/lib         private shared libraries of installed packages
+  /usr/local/bin/<cmd>      generated launcher scripts (RAM, rebuilt each boot)
+  /usr/share/<dir>          symlinks into the extracted package data dirs
+"""
+import os
+import sys
+import shutil
+import subprocess
+
+REPO = "/fat/compat/repo"
+STATE = "/fat/compat/apps"
+LIST = os.path.join(STATE, "installed.list")
+OPT = "/opt/wct-apps"
+LIBDIR = os.path.join(OPT, "lib")
+WRAPDIR = "/usr/local/bin"
+LOCALDIR = os.path.join(STATE, "local")
+
+SKIP_SHARE = {"doc", "man", "lintian", "menu", "applications", "bash-completion",
+              "emacs", "info", "icons", "pixmaps", "consolefonts", "locale"}
+BIN_SUBDIRS = ["usr/bin", "usr/games", "usr/sbin", "bin", "sbin", "usr/local/bin"]
+LIB_SUBDIRS = ["usr/lib/x86_64-linux-gnu", "lib/x86_64-linux-gnu", "usr/lib", "lib"]
+
+
+def col(code, s):
+    if sys.stdout.isatty():
+        return "\033[%sm%s\033[0m" % (code, s)
+    return s
+
+
+def head(s):
+    print(col("1;35", "WCT-LCS") + " " + col("1;36", s))
+
+
+def warn(s):
+    print(col("1;33", "[warn] ") + s)
+
+
+def err(s):
+    print(col("1;31", "[error] ") + s, file=sys.stderr)
+
+
+# ----------------------------------------------------------------------------- repo/state
+def load_index():
+    pkgs = {}
+    p = os.path.join(REPO, "index.txt")
+    if not os.path.isfile(p):
+        return pkgs
+    for raw in open(p, encoding="utf-8", errors="replace"):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [x.strip() for x in line.split("|")]
+        while len(parts) < 6:
+            parts.append("")
+        name, ver, deb, cmds, deps, summ = parts[:6]
+        islib = cmds in ("", "-")
+        pkgs[name] = {
+            "name": name, "version": ver, "deb": deb,
+            "cmds": [] if islib else [c for c in cmds.split(",") if c],
+            "deps": [] if deps in ("", "-") else [d for d in deps.split(",") if d],
+            "summary": summ, "islib": islib,
+        }
+    return pkgs
+
+
+def read_list():
+    out = []
+    if os.path.isfile(LIST):
+        for raw in open(LIST, encoding="utf-8", errors="replace"):
+            line = raw.strip()
+            if not line or "|" not in line:
+                continue
+            p = line.split("|")
+            out.append({"name": p[0].strip(),
+                        "rel": p[1].strip() if len(p) > 1 else "",
+                        "kind": p[2].strip() if len(p) > 2 else "app"})
+    return out
+
+
+def write_list(entries):
+    os.makedirs(STATE, exist_ok=True)
+    tmp = LIST + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write("# WCT-LCS installed packages: name|deb file|kind\n")
+        for e in entries:
+            f.write("%s|%s|%s\n" % (e["name"], e["rel"], e["kind"]))
+    os.replace(tmp, LIST)
+
+
+# ----------------------------------------------------------------------------- helpers
+def is_elf(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def extract(deb, dest):
+    if os.path.isdir(dest):
+        shutil.rmtree(dest)
+    os.makedirs(dest, exist_ok=True)
+    r = subprocess.run(["dpkg-deb", "-x", deb, dest],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    if r.returncode != 0:
+        raise RuntimeError("dpkg-deb -x failed: " + (r.stderr.strip() or ("exit %d" % r.returncode)))
+
+
+def link_one(src, dst):
+    if os.path.islink(dst):
+        try:
+            os.unlink(dst)
+        except OSError:
+            return
+    elif os.path.lexists(dst):
+        return
+    try:
+        os.symlink(src, dst)
+    except OSError as e:
+        warn("cannot link %s -> %s (%s)" % (dst, src, e))
+
+
+def link_share(dest):
+    """expose <app>/usr/share/<data> at the absolute path the program expects"""
+    srcshare = os.path.join(dest, "usr/share")
+    if not os.path.isdir(srcshare):
+        return
+    for entry in sorted(os.listdir(srcshare)):
+        if entry in SKIP_SHARE:
+            continue
+        src = os.path.join(srcshare, entry)
+        dst = os.path.join("/usr/share", entry)
+        if entry == "games":
+            if os.path.islink(dst):
+                os.unlink(dst)
+            os.makedirs(dst, exist_ok=True)
+            for sub in sorted(os.listdir(src)):
+                link_one(os.path.join(src, sub), os.path.join(dst, sub))
+        else:
+            link_one(src, dst)
+
+
+def link_libs(dest):
+    """symlink all *.so* of a package into /opt/wct-apps/lib"""
+    os.makedirs(LIBDIR, exist_ok=True)
+    n = 0
+    for sub in LIB_SUBDIRS:
+        d = os.path.join(dest, sub)
+        if not os.path.isdir(d):
+            continue
+        for fn in sorted(os.listdir(d)):
+            p = os.path.join(d, fn)
+            if ".so" not in fn or not (os.path.isfile(p) or os.path.islink(p)):
+                continue
+            real = os.path.realpath(p)
+            if not os.path.isfile(real):
+                continue
+            dst = os.path.join(LIBDIR, fn)
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            os.symlink(real, dst)
+            n += 1
+    return n
+
+
+def find_bins(dest):
+    res = []
+    for sub in BIN_SUBDIRS:
+        d = os.path.join(dest, sub)
+        if not os.path.isdir(d):
+            continue
+        for fn in sorted(os.listdir(d)):
+            p = os.path.join(d, fn)
+            if os.path.islink(p) or (os.path.isfile(p) and (os.stat(p).st_mode & 0o111)):
+                res.append((fn, p))
+    return res
+
+
+def make_wrapper(cmd, binpath, pkg, dest):
+    os.makedirs(WRAPDIR, exist_ok=True)
+    dst = os.path.join(WRAPDIR, cmd)
+    # never overwrite a real system command that is not ours
+    if os.path.lexists(dst) and not os.path.islink(dst):
+        try:
+            cur = open(dst, "r", errors="replace").read(200)
+        except OSError:
+            cur = ""
+        if "# WCT-LCS launcher" not in cur:
+            return False
+    txt = ("#!/bin/sh\n"
+           "# WCT-LCS launcher: %s (%s) -> %s\n"
+           "export LD_LIBRARY_PATH=/opt/wct-apps/lib:/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\n"
+           "exec \"%s\" \"$@\"\n" % (cmd, pkg, binpath, binpath))
+    with open(dst, "w", newline="\n") as f:
+        f.write(txt)
+    os.chmod(dst, 0o755)
+    return True
+
+
+def missing_libs(binpath):
+    """ask glibc's dynamic loader which shared objects are missing (ELF only)"""
+    if not is_elf(binpath):
+        return None
+    env = dict(os.environ)
+    env["LD_TRACE_LOADED_OBJECTS"] = "1"
+    env["LD_LIBRARY_PATH"] = "/opt/wct-apps/lib:/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu"
+    try:
+        r = subprocess.run([binpath], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", timeout=8)
+    except Exception:
+        return None
+    miss = []
+    for line in r.stdout.splitlines():
+        if "not found" in line:
+            miss.append(line.split("=>")[0].strip())
+    return miss
+
+
+def unlink_owned(dest):
+    """remove share/lib symlinks and launchers that point into `dest`"""
+    base = "/usr/share"
+    if os.path.isdir(base):
+        for entry in list(os.listdir(base)):
+            p = os.path.join(base, entry)
+            if os.path.islink(p):
+                try:
+                    if os.path.realpath(p).startswith(dest):
+                        os.unlink(p)
+                except OSError:
+                    pass
+            elif entry == "games" and os.path.isdir(p):
+                for sub in list(os.listdir(p)):
+                    sp = os.path.join(p, sub)
+                    if os.path.islink(sp):
+                        try:
+                            if os.path.realpath(sp).startswith(dest):
+                                os.unlink(sp)
+                        except OSError:
+                            pass
+    if os.path.isdir(LIBDIR):
+        for fn in list(os.listdir(LIBDIR)):
+            p = os.path.join(LIBDIR, fn)
+            if os.path.islink(p):
+                try:
+                    if os.path.realpath(p).startswith(dest):
+                        os.unlink(p)
+                except OSError:
+                    pass
+    if os.path.isdir(WRAPDIR):
+        for fn in list(os.listdir(WRAPDIR)):
+            p = os.path.join(WRAPDIR, fn)
+            if os.path.islink(p) or not os.path.isfile(p):
+                continue
+            try:
+                cur = open(p, "r", errors="replace").read(400)
+            except OSError:
+                continue
+            if "# WCT-LCS launcher" in cur and dest in cur:
+                os.unlink(p)
+
+
+# ----------------------------------------------------------------------------- install core
+def install_extracted(name, deb, kind, quiet=False):
+    dest = os.path.join(OPT, name)
+    extract(deb, dest)
+    if kind == "lib":
+        n = link_libs(dest)
+        if not quiet:
+            print("  " + col("36", "lib ") + name + " -> /opt/wct-apps/lib (" + str(n) + " shared objects)")
+        return
+    link_libs(dest)
+    link_share(dest)
+    bins = find_bins(dest)
+    made = []
+    for cmd, path in bins:
+        if make_wrapper(cmd, path, name, dest):
+            made.append(cmd)
+    if not quiet:
+        if made:
+            print("  " + col("32", "bin ") + name + " -> " + ", ".join(made))
+        else:
+            print("  " + col("33", "bin ") + name + " (no runnable commands found)")
+    for cmd, path in bins:
+        miss = missing_libs(path)
+        if miss:
+            warn("%s: missing shared libraries: %s" % (cmd, ", ".join(sorted(set(miss)))))
+            warn("       try: wct-pkg list   (install a lib* package from the offline repo)")
+
+
+def resolve_with_deps(name, pkgs, installed, order, seen, problems):
+    if name in seen:
+        return
+    seen.add(name)
+    if name in installed:
+        return
+    if name not in pkgs:
+        problems.append(name)
+        return
+    for d in pkgs[name]["deps"]:
+        resolve_with_deps(d, pkgs, installed, order, seen, problems)
+    order.append(name)
+
+
+def cmd_install(targets):
+    pkgs = load_index()
+    entries = read_list()
+    installed = {e["name"] for e in entries}
+    order = []
+    seen = set()
+    problems = []
+    for t in targets:
+        if os.path.isfile(t) and t.endswith(".deb"):
+            base = os.path.basename(t)
+            name = base.split("_")[0].lower()
+            os.makedirs(LOCALDIR, exist_ok=True)
+            if not t.startswith(STATE + "/"):
+                shutil.copyfile(t, os.path.join(LOCALDIR, base))
+            rel = "local/" + base
+            if name in installed:
+                print(col("33", "already installed: ") + name)
+                continue
+            head("installing local package " + name + " (" + base + ")")
+            try:
+                install_extracted(name, t, "app", quiet=False)
+            except Exception as e:
+                err(str(e))
+                continue
+            entries.append({"name": name, "rel": rel, "kind": "app"})
+            installed.add(name)
+            continue
+        if t not in pkgs:
+            # allow .deb file name fragments
+            cand = [p for p in pkgs if p == t or p.startswith(t)]
+            if len(cand) == 1:
+                t = cand[0]
+            else:
+                err("unknown package: %s (see: wct-pkg list)" % t)
+                continue
+        resolve_with_deps(t, pkgs, installed, order, seen, problems)
+    for p in problems:
+        warn("dependency %s is not in the offline repo (assuming the base system provides it)" % p)
+    if not order:
+        if not problems:
+            print("nothing to do.")
+        return 0
+    for name in order:
+        info = pkgs[name]
+        deb = os.path.join(REPO, info["deb"])
+        if not os.path.isfile(deb):
+            err("%s: package file missing: %s" % (name, deb))
+            continue
+        head("installing " + name + " " + info["version"])
+        try:
+            install_extracted(name, deb, "lib" if info["islib"] else "app", quiet=False)
+        except Exception as e:
+            err("%s: %s" % (name, e))
+            continue
+        entries.append({"name": name, "rel": info["deb"], "kind": "lib" if info["islib"] else "app"})
+        installed.add(name)
+        if not info["islib"] and info["cmds"]:
+            print("  " + col("1;32", "ready") + ": " + " / ".join(info["cmds"]) +
+                  "   " + col("2", "(" + info["summary"] + ")"))
+    write_list(entries)
+    return 0
+
+
+def cmd_restore(quiet=True):
+    entries = read_list()
+    for e in entries:
+        name, kind = e["name"], e["kind"]
+        deb = os.path.join(STATE, e["rel"]) if e["rel"].startswith("local/") else os.path.join(REPO, e["rel"])
+        if not os.path.isfile(deb):
+            if not quiet:
+                warn("cannot restore %s: %s missing" % (name, deb))
+            continue
+        try:
+            install_extracted(name, deb, kind, quiet=True)
+        except Exception as ex:
+            if not quiet:
+                err("restore %s: %s" % (name, ex))
+    return 0
+
+
+def cmd_remove(name):
+    entries = read_list()
+    keep = [e for e in entries if e["name"] != name]
+    if len(keep) == len(entries):
+        err("not installed: " + name)
+        return 1
+    dest = os.path.join(OPT, name)
+    unlink_owned(dest)
+    if os.path.isdir(dest):
+        shutil.rmtree(dest, ignore_errors=True)
+    write_list(keep)
+    print(col("32", "removed ") + name + "  " + col("2", "(offline repo still has it: wct-pkg install %s)" % name))
+    return 0
+
+
+def cmd_list():
+    pkgs = load_index()
+    entries = read_list()
+    st = {e["name"]: e for e in entries}
+    head("offline software repository: " + REPO)
+    print("  %-14s %-16s %-12s %s" % ("NAME", "VERSION", "STATUS", "WHAT"))
+    for name in pkgs:
+        p = pkgs[name]
+        status = col("1;32", "installed") if name in st else (col("2", "library") if p["islib"] else col("36", "available"))
+        cmds = "" if p["islib"] else " [" + ",".join(p["cmds"]) + "]"
+        print("  %-14s %-16s %-21s %s%s" % (name, p["version"], status, p["summary"], col("2", cmds)))
+    extra = [e for e in entries if e["name"] not in pkgs]
+    if extra:
+        print("  " + col("1;35", "local packages:"))
+        for e in extra:
+            d = os.path.join(OPT, e["name"])
+            cmds = [c for c, _ in find_bins(d)] if os.path.isdir(d) else []
+            print("  %-14s %-16s %-21s %s" % (e["name"], "local", col("1;32", "installed"), ", ".join(cmds)))
+    if not pkgs and not extra:
+        print("  (repo empty - place .deb files and index.txt into /fat/compat/repo)")
+    print(col("2", "  use: wct-pkg install NAME | wct-pkg info NAME | wct-pkg remove NAME | wct-run FILE"))
+    return 0
+
+
+def cmd_info(name):
+    pkgs = load_index()
+    entries = read_list()
+    st = {e["name"]: e for e in entries}
+    if name not in pkgs and name not in st:
+        err("unknown package: " + name)
+        return 1
+    if name in pkgs:
+        p = pkgs[name]
+        print(col("1;35", "package ") + col("1;36", name) + " " + p["version"])
+        print("  summary : " + (p["summary"] or "-"))
+        print("  file    : " + os.path.join(REPO, p["deb"]))
+        print("  commands: " + (", ".join(p["cmds"]) if p["cmds"] else "(library)"))
+        print("  deps    : " + (", ".join(p["deps"]) if p["deps"] else "-"))
+    else:
+        print(col("1;35", "local package ") + col("1;36", name))
+    if name in st:
+        dest = os.path.join(OPT, name)
+        print("  status  : " + col("1;32", "installed") + " -> " + dest)
+        bins = find_bins(dest) if os.path.isdir(dest) else []
+        for c, path in bins:
+            print("  command : %s%s" % (c, col("2", "  ->  " + os.path.join(WRAPDIR, c))))
+    else:
+        print("  status  : not installed  (wct-pkg install %s)" % name)
+    return 0
+
+
+def cmd_files(name):
+    dest = os.path.join(OPT, name)
+    if not os.path.isdir(dest):
+        err("not installed: " + name)
+        return 1
+    n = 0
+    for root, dirs, files in os.walk(dest):
+        for fn in files:
+            print("  " + os.path.join(root, fn).replace(dest, "/opt/wct-apps/" + name))
+            n += 1
+            if n > 400:
+                print("  ...")
+                return 0
+    return 0
+
+
+def usage():
+    print(col("1;35", "WCT-LCS wct-pkg") + " - offline .deb software manager")
+    print("  wct-pkg list                   list repo + installed packages")
+    print("  wct-pkg search KEYWORD         search name/summary")
+    print("  wct-pkg info NAME              package details")
+    print("  wct-pkg install NAME|FILE.deb  install from offline repo or a local .deb")
+    print("  wct-pkg remove NAME            uninstall")
+    print("  wct-pkg files NAME             list installed files")
+    print("  wct-pkg restore                re-expand installed.list (boot hook)")
+    return 0
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
+        return usage()
+    cmd = argv[1]
+    args = argv[2:]
+    if cmd == "list":
+        return cmd_list()
+    if cmd == "install":
+        if not args:
+            err("wct-pkg install: missing package name or .deb file")
+            return 1
+        return cmd_install(args)
+    if cmd == "remove" or cmd == "uninstall":
+        if not args:
+            err("wct-pkg remove: missing package name")
+            return 1
+        return cmd_remove(args[0])
+    if cmd == "info":
+        if not args:
+            err("wct-pkg info: missing package name")
+            return 1
+        return cmd_info(args[0])
+    if cmd == "files":
+        if not args:
+            err("wct-pkg files: missing package name")
+            return 1
+        return cmd_files(args[0])
+    if cmd == "search":
+        if not args:
+            return cmd_list()
+        key = args[0].lower()
+        pkgs = load_index()
+        for n, p in pkgs.items():
+            if key in n.lower() or key in p["summary"].lower():
+                print("  %-14s %-16s %s" % (n, p["version"], p["summary"]))
+        return 0
+    if cmd == "restore":
+        return cmd_restore(quiet=("--verbose" not in args))
+    err("wct-pkg: unknown subcommand " + cmd)
+    return usage()
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except BrokenPipeError:
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)

@@ -1,0 +1,193 @@
+/* WCT-OS 2.0 Settings app: account (change username / password), appearance (theme / wallpaper),
+ * session (lock / logout). Works inside the multi-window manager (coroutine app) and standalone. */
+#ifndef WCT_SETTINGS_H
+#define WCT_SETTINGS_H
+
+static int st_rect[12][4];      /* clickable regions computed while drawing: [id] = x0,y0,x1,y1 */
+static void st_set(int id, int x0, int y0, int x1, int y1) {
+    st_rect[id][0] = x0; st_rect[id][1] = y0; st_rect[id][2] = x1; st_rect[id][3] = y1;
+}
+static int st_hit(int id, int mx, int my) {
+    return st_rect[id][0] >= 0 && mx >= st_rect[id][0] && mx <= st_rect[id][2] && my >= st_rect[id][1] && my <= st_rect[id][3];
+}
+static void st_button(const Pal *p, int id, const char *label, int x, int y, int w, int h, int focused) {
+    u32 base = mixc(p->panel, p->accent, focused ? 125 : 80);
+    g_round(x, y, w, h, 10, focused ? p->accent : mixc(p->accent, p->panel, 120));
+    g_round(x + 1, y + 1, w - 2, h - 2, 9, base);
+    g_text_c(x + w / 2, y + (h - 16) / 2, label, focused ? 0xFFFFFF : p->text);
+    st_set(id, x, y, x + w, y + h);
+}
+static void st_field(const Pal *p, const char *text, int len, int mask, int x, int y, int w, int h, int focused, const char *placeholder) {
+    g_round(x, y, w, h, 9, focused ? p->accent : mixc(p->accent, p->panel, 140));
+    g_round(x + 1, y + 1, w - 2, h - 2, 8, mixc(p->panel, p->w1, 140));
+    int tx = x + 12, ty = y + (h - 16) / 2;
+    if (len == 0) { g_text(tx, ty, placeholder, p->dim); return; }
+    if (mask) {
+        for (int i = 0; i < len; i++) g_text(tx + i * 10, ty, "*", p->text);
+        if (focused) g_fill(tx + len * 10 + 1, ty, 2, 16, p->accent2);
+    } else {
+        g_text(tx, ty, text, p->text);
+        if (focused) g_fill(tx + g_len(text) + 2, ty, 2, 16, p->accent2);
+    }
+}
+
+static void app_settings(void) {
+    int mode = 0;              /* 0 main, 1 edit username, 2 change password */
+    int focus = 0;             /* focused main button 0..7 */
+    int fld = 0;               /* focused password field 0..2 */
+    char f1[24], f2[24], f3[24]; int n1 = 0, n2 = 0, n3 = 0;
+    f1[0] = f2[0] = f3[0] = 0;
+    char msg[110]; msg[0] = 0; int msg_ok = 0;
+    if (!wm_active) { win_x = 146; win_y = 92; }
+    int tp = proc_app_start("settings", "系统设置 (账户/密码/外观)", 64);
+    int done = 0;
+    while (!done) {
+        const Pal *p = pal();
+        int wx = win_x, wy = win_y, ww = 720, wh = 560, bx, by;
+        for (int i = 0; i < 12; i++) st_set(i, -1, -1, -1, -1);
+        char title[64];
+        app_title_cat(title, 64, "设置 - 系统设置", "");
+        mouse_hide();
+        ui_window(wx, wy, ww, wh, title, &bx, &by);
+        if (mode == 0) {
+            int y = by;
+            g_text(bx, y, "账户与安全", p->accent);
+            g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 30;
+            g_text(bx, y, "当前用户", p->dim); g_text(bx + 110, y, user_name, p->text);
+            g_text(bx + 240, y, "uid=1000 普通用户", p->dim);
+            g_text(bx + 430, y, "root  uid=0 系统管理员", p->dim); y += 28;
+            st_button(p, 0, "修改用户名", bx, y, 180, 36, focus == 0);
+            st_button(p, 1, "修改密码", bx + 200, y, 180, 36, focus == 1);
+            y += 48;
+            if (msg[0]) { g_text(bx, y, msg, msg_ok ? p->ok : p->warn); y += 22; }
+            y += 10;
+            g_text(bx, y, "外观与主题", p->accent);
+            g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 30;
+            g_text(bx, y, "主题", p->dim);
+            st_button(p, 2, "<", bx + 80, y - 4, 36, 30, 0);
+            g_text(bx + 140, y, themes[cur_theme].name, p->accent2);
+            st_button(p, 3, ">", bx + 300, y - 4, 36, 30, 0);
+            g_text(bx + 360, y, "11 套配色（含怀旧主题），立即生效", p->dim); y += 44;
+            g_text(bx, y, "壁纸", p->dim);
+            st_button(p, 4, "<", bx + 80, y - 4, 36, 30, 0);
+            g_text(bx + 140, y, wp_names[ui_wp], p->accent);
+            st_button(p, 5, ">", bx + 300, y - 4, 36, 30, 0);
+            g_text(bx + 360, y, "星空 / 霓虹网格 / 渐变 / 怀旧蓝天", p->dim); y += 50;
+            g_text(bx, y, "会话", p->accent);
+            g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 30;
+            st_button(p, 6, "锁定屏幕", bx, y, 180, 36, focus == 6);
+            st_button(p, 7, "注销登录", bx + 200, y, 180, 36, focus == 7);
+            y += 44;
+            g_text(bx, y, store_mounted ? "账户与系统设置保存在磁盘 WCTSTORE 分区（重启后保留；root 密码 root）" : "未找到 WCTSTORE 分区：本次设置仅保存在内存中（root 密码 root）", p->dim);
+            ui_hint(bx, wy + wh - 32, "↑↓←→: 选择按钮  Enter: 执行  或鼠标点击   Esc / ×: 关闭设置");
+        } else if (mode == 1) {
+            int y = by + 4;
+            g_text(bx, y, "修改用户名", p->accent);
+            g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 34;
+            g_text(bx, y, "新用户名（2-16 位字母/数字/_/-，不能为 root）", p->text); y += 26;
+            st_field(p, f1, n1, 0, bx, y, 420, 40, 1, "输入新的用户名..."); y += 56;
+            if (msg[0]) { g_text(bx, y, msg, msg_ok ? p->ok : p->warn); y += 24; }
+            st_button(p, 8, "保存", bx, y + 8, 160, 36, 1);
+            st_button(p, 9, "取消", bx + 180, y + 8, 160, 36, 0);
+            g_text(bx, y + 64, "修改后：提示符、桌面顶栏、登录界面、窗口标题立即使用新用户名", p->dim);
+            ui_hint(bx, wy + wh - 32, "键盘输入  Backspace 删除  Enter 保存  Esc 取消编辑");
+        } else {
+            int y = by + 4;
+            g_text(bx, y, "修改密码（普通用户 ", p->text); g_text(bx + 184, y, user_name, p->accent2); g_text(bx + 184 + g_len(user_name) * 8, y, "）", p->text);
+            g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 34;
+            g_text(bx, y, "当前密码", p->dim);
+            st_field(p, f1, n1, 1, bx + 110, y - 8, 380, 36, fld == 0, user_pass[0] ? "输入当前密码" : "尚未设置密码，留空即可"); y += 50;
+            g_text(bx, y, "新密码", p->dim);
+            st_field(p, f2, n2, 1, bx + 110, y - 8, 380, 36, fld == 1, "输入新密码 (1-20 位)"); y += 50;
+            g_text(bx, y, "确认新密码", p->dim);
+            st_field(p, f3, n3, 1, bx + 110, y - 8, 380, 36, fld == 2, "再次输入新密码"); y += 52;
+            if (msg[0]) { g_text(bx, y, msg, msg_ok ? p->ok : p->warn); y += 24; }
+            st_button(p, 8, "保存新密码", bx, y + 6, 170, 36, 1);
+            st_button(p, 9, "取消", bx + 190, y + 6, 160, 36, 0);
+            g_text(bx, y + 62, "设置密码后开机需登录；写入磁盘 WCTSTORE 分区后重启仍然生效", p->dim);
+            ui_hint(bx, wy + wh - 32, "Tab / ↑↓ 切换输入框  键盘输入  Backspace 删除  Enter 下一步/保存  Esc 取消");
+        }
+        mouse_show();
+        int c = ui_get_event();
+        if (c == EV_DRAG) continue;
+        int act = -1;
+        if (c == EV_CLICK) {
+            int mx = ui_click_x, my = ui_click_y;
+            if (ui_close_hit(mx, my)) { if (mode == 0) done = 1; else { mode = 0; msg[0] = 0; } continue; }
+            if (mode == 1 || mode == 2) {
+                if (st_hit(8, mx, my)) act = 8;
+                else if (st_hit(9, mx, my)) act = 9;
+                else if (mode == 2) {
+                    /* click near a field selects it */
+                    if (my < by + 100) fld = 0; else if (my < by + 150) fld = 1; else if (my < by + 200) fld = 2;
+                }
+                continue;
+            }
+            for (int i = 0; i < 8; i++) if (st_hit(i, mx, my)) { focus = i; act = i; break; }
+            if (act < 0) continue;
+        } else if (mode == 0) {
+            if (c == 27) { done = 1; continue; }
+            if (c == K_UP || c == K_LEFT) { focus = (focus + 7) % 8; continue; }
+            if (c == K_DOWN || c == K_RIGHT) { focus = (focus + 1) % 8; continue; }
+            if (c == '\n' || c == '\r' || c == ' ') { act = focus; }
+            else continue;
+        } else if (mode == 1) {
+            if (c == 27) { mode = 0; msg[0] = 0; continue; }
+            if (c == '\b') { if (n1 > 0) { n1--; f1[n1] = 0; } continue; }
+            if (c == '\n' || c == '\r') { act = 8; }
+            else if (c >= 32 && c <= 126 && n1 < 20) { f1[n1++] = (char)c; f1[n1] = 0; continue; }
+            else continue;
+        } else {
+            if (c == 27) { mode = 0; msg[0] = 0; continue; }
+            if (c == '\t' || c == K_DOWN || c == K_UP) { fld = (fld + (c == K_UP ? 2 : 1)) % 3; continue; }
+            if (c == '\b') {
+                if (fld == 0 && n1 > 0) { n1--; f1[n1] = 0; }
+                else if (fld == 1 && n2 > 0) { n2--; f2[n2] = 0; }
+                else if (fld == 2 && n3 > 0) { n3--; f3[n3] = 0; }
+                continue;
+            }
+            if (c == '\n' || c == '\r') { if (fld < 2) { fld++; continue; } act = 8; }
+            else if (c >= 32 && c <= 126) {
+                if (fld == 0 && n1 < 20) { f1[n1++] = (char)c; f1[n1] = 0; }
+                else if (fld == 1 && n2 < 20) { f2[n2++] = (char)c; f2[n2] = 0; }
+                else if (fld == 2 && n3 < 20) { f3[n3++] = (char)c; f3[n3] = 0; }
+                continue;
+            }
+            else continue;
+        }
+        if (act < 0 || act > 9) continue;
+        if (act == 0) { mode = 1; n1 = 0; f1[0] = 0; msg[0] = 0; msg_ok = 0; }
+        else if (act == 1) { mode = 2; fld = 0; n1 = n2 = n3 = 0; f1[0] = f2[0] = f3[0] = 0; msg[0] = 0; msg_ok = 0; }
+        else if (act == 2) { set_theme((cur_theme + N_THEMES - 1) % N_THEMES); }
+        else if (act == 3) { set_theme((cur_theme + 1) % N_THEMES); }
+        else if (act == 4) { wp_cycle(-1); }
+        else if (act == 5) { wp_cycle(1); }
+        else if (act == 6 || act == 7) { store_sync(); mode_request = 3; done = 1; }
+        else if (act == 9) { mode = 0; msg[0] = 0; }
+        else if (act == 8) {
+            if (mode == 1) {
+                if (!uname_valid(f1)) { msg_ok = 0; str_copy(msg, "名称无效：需 2-16 位字母/数字/_/-，且不能为 root", sizeof(msg)); }
+                else if (!strcmp_k(f1, user_name)) { msg_ok = 0; str_copy(msg, "新用户名与当前用户名相同", sizeof(msg)); }
+                else {
+                    str_copy(user_name, f1, (int)sizeof(user_name));
+                    msg_ok = 1; str_copy(msg, store_mounted ? "用户名已修改并写入磁盘" : "用户名已修改（仅本次有效）", sizeof(msg));
+                    mode = 0;
+                }
+            } else {
+                if (strcmp_k(f1, user_pass) != 0) { msg_ok = 0; str_copy(msg, "当前密码不正确", sizeof(msg)); }
+                else if (n2 < 1) { msg_ok = 0; str_copy(msg, "新密码不能为空", sizeof(msg)); }
+                else if (strcmp_k(f2, f3) != 0) { msg_ok = 0; str_copy(msg, "两次输入的新密码不一致", sizeof(msg)); }
+                else {
+                    str_copy(user_pass, f2, (int)sizeof(user_pass));
+                    msg_ok = 1; str_copy(msg, store_mounted ? "密码已修改并写入磁盘（重启后保留）" : "密码已修改（未挂载磁盘，仅本次有效）", sizeof(msg));
+                    mode = 0;
+                }
+            }
+        }
+        if (act >= 2 && act <= 8) store_poll();   /* theme / wallpaper / account changes -> save */
+    }
+    proc_app_end(tp);
+    ui_close_reset(); ui_drag_reset();
+}
+
+#endif

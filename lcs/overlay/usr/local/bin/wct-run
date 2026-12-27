@@ -1,0 +1,329 @@
+#!/usr/bin/python3
+# -*- coding: utf-8 -*-
+"""
+wct-run - WCT-LCS universal Linux software launcher for the WCT-OS Linux subsystem.
+
+  wct-run FILE [ARGS...]     run a Linux program (ELF / script / .deb)
+  wct-run --info FILE        show what the file needs (ABI, interpreter, libs)
+  wct-run --which CMD        show where CMD resolves (PATH + /opt/wct-apps)
+
+What the compatibility layer does for you:
+  * x86_64 ELF binaries: checks the ELF ABI, the PT_INTERP dynamic loader and
+    missing shared libraries (private libs come from /opt/wct-apps/lib) before running.
+  * files on FAT32 (/fat, /home/wct): copied to a RAM scratch dir when the
+    volume is mounted noexec or the file has no +x bit.
+  * scripts (#!): CRLF line endings are fixed on the fly; a missing interpreter
+    gets a clear diagnosis instead of a cryptic shell error.
+  * Debian .deb packages: forwarded to `wct-pkg install`.
+Unsupported: 32-bit i386, ARM/AArch64/RISC-V and other non-x86_64 machine
+types, and dynamically linked programs whose libc/loader is not glibc.
+"""
+import os
+import sys
+import stat
+import shutil
+import struct
+import subprocess
+
+OPT_LIB = "/opt/wct-apps/lib"
+BASE_LIB = "/usr/lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu"
+MACHINES = {62: "x86_64 (AMD64)", 3: "i386 (32-bit x86)", 183: "AArch64 (ARM64)",
+            40: "ARM (32-bit)", 243: "RISC-V", 20: "PowerPC", 21: "PowerPC64"}
+
+
+def col(code, s):
+    if sys.stdout.isatty():
+        return "\033[%sm%s\033[0m" % (code, s)
+    return s
+
+
+def tag():
+    return col("1;35", "[WCT-LCS]")
+
+
+def lib_env():
+    env = dict(os.environ)
+    cur = env.get("LD_LIBRARY_PATH", "")
+    parts = [p for p in cur.split(":") if p]
+    for p in [OPT_LIB, "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu"]:
+        if p not in parts:
+            parts.append(p)
+    env["LD_LIBRARY_PATH"] = ":".join(parts)
+    env.setdefault("TERM", "linux")
+    return env
+
+
+def parse_elf(path):
+    info = {"kind": "elf", "class": 0, "machine": 0, "interp": "", "static": False}
+    with open(path, "rb") as f:
+        head = f.read(64)
+        if len(head) < 52 or head[:4] != b"\x7fELF":
+            return None
+        info["class"] = head[4]
+        le = head[5] == 1
+        end = "<" if le else ">"
+        info["machine"] = struct.unpack(end + "H", head[18:20])[0]
+        if info["class"] != 2:
+            return info
+        phoff = struct.unpack(end + "Q", head[32:40])[0]
+        phentsize = struct.unpack(end + "H", head[54:56])[0]
+        phnum = struct.unpack(end + "H", head[56:58])[0]
+        f.seek(phoff)
+        table = f.read(phentsize * phnum)
+        for i in range(phnum):
+            ent = table[i * phentsize:(i + 1) * phentsize]
+            if len(ent) < 56:
+                break
+            p_type = struct.unpack(end + "I", ent[0:4])[0]
+            p_offset = struct.unpack(end + "Q", ent[8:16])[0]
+            p_filesz = struct.unpack(end + "Q", ent[32:40])[0]
+            if p_type == 3 and p_filesz < 512:  # PT_INTERP
+                f.seek(p_offset)
+                info["interp"] = f.read(p_filesz).split(b"\x00")[0].decode("ascii", "replace")
+            if p_type == 2:  # PT_DYNAMIC
+                info["dynamic"] = True
+        info["static"] = not info["interp"]
+    return info
+
+
+def trace_libs(path, env):
+    """returns (lines, missing[]) using glibc's LD_TRACE_LOADED_OBJECTS mode"""
+    e = dict(env)
+    e["LD_TRACE_LOADED_OBJECTS"] = "1"
+    try:
+        r = subprocess.run([path], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace", timeout=8)
+    except Exception as ex:
+        return [], ["<cannot inspect: %s>" % ex]
+    lines = r.stdout.splitlines()
+    missing = [l.split("=>")[0].strip() for l in lines if "not found" in l]
+    return lines, missing
+
+
+def describe_elf(path, info, env, verbose):
+    mach = MACHINES.get(info["machine"], "machine %d" % info["machine"])
+    print("%s %s" % (tag(), col("1;36", path)))
+    print("  format    : ELF %d-bit, %s, little/big per header" % (64 if info["class"] == 2 else 32, mach))
+    if info["class"] != 2 or info["machine"] != 62:
+        print("  supported : " + col("1;31", "NO") + "  (WCT-LCS runs x86_64 ELF only)")
+        return False
+    if info["interp"]:
+        ok = os.path.exists(info["interp"])
+        print("  loader    : %s  %s" % (info["interp"], col("1;32", "[ok]") if ok else col("1;31", "[MISSING]")))
+    else:
+        print("  loader    : " + col("1;32", "static (no PT_INTERP)"))
+    lines, missing = trace_libs(path, env)
+    if info["static"] and not lines:
+        print("  libraries : static binary - self contained")
+    elif missing:
+        print("  libraries : " + col("1;31", "missing -> ") + ", ".join(sorted(set(missing))))
+    else:
+        print("  libraries : " + col("1;32", "all resolved") + " (%d shared objects)" % len([l for l in lines if "=>" in l]))
+    if verbose:
+        for l in lines:
+            print("      " + l)
+    return True
+
+
+def needs_scratch(path):
+    """FAT32 / noexec volumes and files without execute bits need a RAM copy"""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not (st.st_mode & 0o111):
+        return True
+    if path.startswith("/fat/") or path.startswith("/home/wct/"):
+        # vfat is mounted with umask=000, exec usually works; copy only if exec fails
+        return False
+    return False
+
+
+def scratch_copy(path):
+    d = "/tmp/wct-run-%d" % os.getpid()
+    os.makedirs(d, exist_ok=True)
+    dst = os.path.join(d, os.path.basename(path))
+    shutil.copyfile(path, dst)
+    os.chmod(dst, 0o755)
+    return dst
+
+
+def exec_try(path, args, env, allow_scratch=True):
+    argv = [path] + args
+    try:
+        os.execve(path, argv, env)
+    except OSError as e:
+        if allow_scratch and e.errno in (13, 26, 8):  # EACCES, ETXTBSY, ENOEXEC
+            try:
+                tmp = scratch_copy(path)
+                os.execve(tmp, [tmp] + args, env)
+            except OSError as e2:
+                print("%s cannot execute %s: %s" % (tag(), path, e2), file=sys.stderr)
+                sys.exit(126)
+        print("%s cannot execute %s: %s" % (tag(), path, e), file=sys.stderr)
+        sys.exit(126)
+
+
+def run_elf(path, args, env, info_mode):
+    info = parse_elf(path)
+    if info is None:
+        return False
+    env = lib_env()
+    if info["class"] != 2 or info["machine"] != 62:
+        mach = MACHINES.get(info["machine"], "machine %d" % info["machine"])
+        print("%s %s is a %s ELF." % (tag(), path, mach))
+        print("  This compatibility layer only loads x86_64 (64-bit) Linux programs.")
+        print("  A 32-bit / foreign-architecture program needs its own runtime and libraries,")
+        print("  which are not part of this image.")
+        sys.exit(126)
+    if info_mode:
+        describe_elf(path, info, env, verbose=True)
+        return True
+    if info["interp"] and not os.path.exists(info["interp"]):
+        print("%s %s needs the ELF interpreter %s, which is not present." % (tag(), path, info["interp"]))
+        print("  -> this binary was built for a different libc (e.g. musl/Alpine, Android/Bionic, NixOS).")
+        print("  -> rebuild it statically (gcc -static) or for glibc x86_64 (Debian bookworm).")
+        sys.exit(126)
+    if not info["interp"]:
+        exec_try(path, args, env)
+    lines, missing = trace_libs(path, env)
+    if missing:
+        print("%s %s cannot start, missing shared libraries:" % (tag(), path))
+        for m in sorted(set(missing)):
+            print("    " + col("1;31", m))
+        print("  hint: " + col("1;36", "wct-pkg list") + "  -> install the lib* package, or put the .so into " + OPT_LIB)
+        sys.exit(127)
+    exec_try(path, args, env)
+    return True
+
+
+def run_script(path, data, args, env):
+    first = data.split(b"\n", 1)[0]
+    line = first[2:].decode("utf-8", "replace").strip()
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+        line = data[2:].decode("utf-8", "replace").split("\n", 1)[0].strip()
+    parts = line.split()
+    if not parts:
+        print("%s %s: empty #! line" % (tag(), path), file=sys.stderr)
+        sys.exit(126)
+    interp = parts[0]
+    iargs = parts[1:]
+    if not os.path.exists(interp):
+        print("%s %s asks for interpreter %s, which is not installed." % (tag(), path, interp))
+        print("  Available interpreters: /bin/sh /bin/bash /usr/bin/python3 /usr/bin/perl")
+        sys.exit(127)
+    target = path
+    if b"\r\n" in data:
+        # CRLF (Windows-edited script on FAT32): strip CRs in a RAM copy
+        d = "/tmp/wct-run-%d" % os.getpid()
+        os.makedirs(d, exist_ok=True)
+        target = os.path.join(d, os.path.basename(path))
+        with open(target, "wb") as f:
+            f.write(data.replace(b"\r\n", b"\n"))
+        os.chmod(target, 0o755)
+    os.execve(interp, [interp] + iargs + [target] + args, env)
+    return True
+
+
+def find_program(name):
+    if "/" in name:
+        return name if os.path.isfile(name) else None
+    p = shutil.which(name)
+    if p:
+        return p
+    for d in ("/opt/wct-apps/bin", "/usr/games", "/usr/local/games"):
+        c = os.path.join(d, name)
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def usage():
+    print(col("1;35", "WCT-LCS wct-run") + " - run Linux software on WCT-OS")
+    print("  wct-run FILE [ARGS...]   run an x86_64 ELF binary, a #! script or a .deb package")
+    print("  wct-run --info FILE      explain what FILE is and which libraries it needs")
+    print("  wct-run --which CMD      locate CMD")
+    print("  wct-run --list-apps      list apps installed with wct-pkg")
+    print(col("2", "  examples: wct-run ./hello   wct-run ./tool.sh   wct-run app-x86_64   wct-run --info ./app"))
+    return 0
+
+
+def main(argv):
+    args = argv[1:]
+    if not args or args[0] in ("-h", "--help", "help"):
+        return usage()
+    if args[0] in ("--which", "-w"):
+        if len(args) < 2:
+            print("wct-run --which: missing command", file=sys.stderr)
+            return 1
+        p = find_program(args[1])
+        if p:
+            print(p)
+            return 0
+        print("not found: " + args[1], file=sys.stderr)
+        return 1
+    if args[0] == "--list-apps":
+        opt = "/opt/wct-apps"
+        if os.path.isdir(opt):
+            for n in sorted(os.listdir(opt)):
+                if n != "lib" and os.path.isdir(os.path.join(opt, n)):
+                    print("  " + n)
+        return 0
+    info_mode = False
+    if args[0] in ("--info", "-i"):
+        info_mode = True
+        args = args[1:]
+        if not args:
+            print("wct-run --info: missing file", file=sys.stderr)
+            return 1
+    target = args[0]
+    rest = args[1:]
+    path = find_program(target)
+    if not path or not os.path.exists(path):
+        print("%s %s: no such file or command" % (tag(), target), file=sys.stderr)
+        print("  (use a path such as ./program, or install it with wct-pkg)", file=sys.stderr)
+        return 127
+    env = lib_env()
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+    except OSError as e:
+        print("%s cannot read %s: %s" % (tag(), path, e), file=sys.stderr)
+        return 1
+    # --- ELF
+    if head[:4] == b"\x7fELF":
+        run_elf(path, rest, env, info_mode)
+        return 0
+    if info_mode:
+        if head[:2] == b"#!":
+            print("%s %s" % (tag(), path))
+            print("  format    : script (" + head.split(b"\n", 1)[0].decode("utf-8", "replace") + ")")
+        elif head[:8] == b"!<arch>\n" or path.endswith(".deb"):
+            print("%s %s\n  format    : Debian package (.deb) - install with: wct-pkg install %s" % (tag(), path, path))
+        else:
+            print("%s %s\n  format    : unknown (not ELF, not #! script, not .deb)" % (tag(), path))
+        return 0
+    # --- Debian package
+    if head[:8] == b"!<arch>\n" or path.endswith(".deb"):
+        return subprocess.call(["/usr/local/bin/wct-pkg", "install", path])
+    # --- script
+    if head[:2] == b"#!":
+        data = open(path, "rb").read()
+        run_script(path, data, rest, env)
+        return 0
+    if head[:2] == b"PK" or head[:2] == b"\x1f\x8b" or head[:6] == b"\xfd7zXZ\x00":
+        print("%s %s is a compressed archive, not a runnable program." % (tag(), path))
+        print("  unpack it first (for .deb use: wct-pkg install %s)" % path)
+        return 126
+    print("%s %s: not an ELF binary, #! script or .deb package." % (tag(), path))
+    return 126
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except BrokenPipeError:
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)

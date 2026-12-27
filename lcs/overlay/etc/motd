@@ -1,0 +1,19 @@
+WCT-OS LTS 1.0  /  x86_64  /  UEFI  /  Multicolor + WCT-LCS
+  --------------------------------------------------------------
+  CPython 3.11.2       type: python
+  GNU nano 7.2         type: nano FILE
+  FAT32 workspace      /fat/home/wct
+  UTF-8                LANG=C.UTF-8
+  Chinese input        type: cn   (zhcon / pinyin)
+  Native boot entry    type: native (reboot into C shell)
+
+  WCT-LCS Linux software compatibility layer
+  --------------------------------------------------------------
+  lcs                  compatibility layer status + installed apps
+  wct-pkg list         offline .deb repository (sl, figlet, cowsay, ...)
+  wct-pkg install sl   install a Linux package (persisted on FAT32)
+  wct-run FILE         run your own x86_64 Linux ELF / script / .deb
+  lrun CMD (native)    run a Linux command from the native shell
+
+  Try: lcs, wct-pkg install cowsay, cowsay WCT-OS, wct-run --info /usr/bin/bash
+  The full disk is a real GPT + FAT32 filesystem, shared with the native shell as /fat.

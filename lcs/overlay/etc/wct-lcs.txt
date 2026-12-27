@@ -1,0 +1,79 @@
+WCT-LCS 1.0  -  WCT-OS Linux Software Compatibility Layer
+===========================================================
+
+What it is
+----------
+An extra software layer inside the embedded Linux subsystem (Debian bookworm
+userland, glibc 2.36, Linux 6.1, x86_64).  It lets WCT-OS run ordinary Linux
+software that is not baked into the initramfs:
+
+  * third-party x86_64 ELF binaries        -> wct-run FILE [ARGS]
+  * shell / python / perl scripts (#!)     -> wct-run script.sh
+  * Debian .deb packages                   -> wct-pkg install NAME | FILE.deb
+  * FILES on the shared FAT32 volume       -> wct-run /fat/data/app
+  * one-shot command from the native shell -> lrun CMD...   (native command)
+
+The native shell and Linux share one FAT32 disk (native: \, Linux: /fat), so
+the layer is driven from both sides:
+
+  +-----------------------------+        +--------------------------------------+
+  | WCT-OS Native (C, UEFI)     |        | WCT-OS Linux (kernel + initramfs)    |
+  |   lrun sl                   |        |   /init                              |
+  |     writes request.txt  ----+------->|     wct-pkg restore                  |
+  |     chainloads Linux        | /fat   |     wct-request  -> runs command     |
+  |   (reboots back)        <---+--------|     reboot -f  -> native again       |
+  +-----------------------------+compat/ +--------------------------------------+
+                                           /usr/local/bin/wct-pkg  wct-run  lcs
+                                           /opt/wct-apps  (RAM app tree)
+                                           /fat/compat/repo (offline .deb repo)
+                                           /fat/compat/apps/installed.list (state)
+
+Directories on the FAT32 volume
+-------------------------------
+  \compat\repo\index.txt        package index: name|version|deb|commands|deps|summary
+  \compat\repo\*.deb            offline Debian packages
+  \compat\apps\installed.list   packages installed with wct-pkg (persists across boots)
+  \compat\apps\local\*.deb      .deb files installed from arbitrary paths
+  \compat\request.txt           one-shot request written by native `lrun`
+  \compat\auto.sh               OPTIONAL: commands run once at every Linux boot
+
+How persistence works
+---------------------
+The initramfs root is RAM, so wct-pkg does not store extracted files on it.
+`wct-pkg install` appends the package to \compat\apps\installed.list.  On every
+Linux boot /init calls `wct-pkg restore`, which re-expands each listed .deb
+into /opt/wct-apps/<name>, links its shared libraries into /opt/wct-apps/lib
+(exported through LD_LIBRARY_PATH), symlinks its data dirs into /usr/share and
+re-creates the launcher scripts in /usr/local/bin.  Uninstalling = wct-pkg remove.
+
+Offline repository (Debian bookworm, same release as the base rootfs)
+---------------------------------------------------------------------
+  figlet           ASCII art banners (figlet WCT-OS)
+  nyancat          animated nyan cat
+  sl               steam locomotive (sl)
+  cmatrix          matrix rain
+  cowsay           talking cow (cowsay / cowthink)      needs libtext-charwidth-perl
+  fortune-mod      fortune cookie printer                needs librecode0 + fortunes-min
+  libtinfo6, libncurses6, librecode0, libtext-charwidth-perl, fortunes-min
+                   private libraries / data pulled in automatically as dependencies
+
+Supported / not supported by wct-run
+------------------------------------
+  supported    : x86_64 ELF (dynamic glibc or static), #! scripts, .deb
+  diagnosed    : i386 (32-bit), AArch64/ARM/RISC-V, musl/Android interpreters,
+                 missing shared libraries (listed by name before launch)
+  not supported: 32-bit and foreign-architecture runtimes, kernel modules
+
+Limitations
+-----------
+  * Apps live in RAM (/opt is part of the initramfs) - restored at each boot
+    from the .deb files on FAT32; they are not copied to disk uncompressed.
+  * Only the console (tty1) is used; there is no X11/Wayland GUI layer.
+  * win32 .exe files are not Linux software and are not handled here.
+
+Quick reference
+---------------
+  native shell :  help        lrun sl        lrun figlet WCT-OS
+  linux shell  :  lcs         wct-pkg list   wct-pkg install cowsay   cowsay hi
+                  wct-run --info /usr/bin/bash
+                  wct-run /fat/home/wct/hello.sh

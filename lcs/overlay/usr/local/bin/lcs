@@ -1,0 +1,41 @@
+#!/bin/bash
+# lcs - WCT-LCS (WCT-OS Linux software Compatibility Subsystem) status panel
+: "${WCT_APPS:=/opt/wct-apps}"
+: "${WCT_COMPAT:=/fat/compat}"
+
+C_RESET=$'\033[0m'; C_B=$'\033[1m'; C_DIM=$'\033[2m'
+C_RED=$'\033[1;31m'; C_GREEN=$'\033[1;32m'; C_YELLOW=$'\033[1;33m'
+C_BLUE=$'\033[1;34m'; C_MAGENTA=$'\033[1;35m'; C_CYAN=$'\033[1;36m'; C_WHITE=$'\033[1;37m'
+
+echo "${C_MAGENTA}${C_B}  WCT-LCS${C_RESET} ${C_CYAN}${C_B}Linux Software Compatibility Subsystem${C_RESET} ${C_DIM}1.0${C_RESET}"
+echo ""
+printf "  ${C_YELLOW}%-10s${C_RESET} %s\n" "kernel"   "$(uname -srm)"
+printf "  ${C_YELLOW}%-10s${C_RESET} %s\n" "libc"     "$(ldd --version 2>/dev/null | head -n1 | sed 's/^ldd //')"
+printf "  ${C_YELLOW}%-10s${C_RESET} %s\n" "ABI"      "${C_GREEN}x86_64 ELF (System V)${C_RESET}, dynamic loader ${C_GREEN}/lib64/ld-linux-x86-64.so.2${C_RESET}"
+printf "  ${C_YELLOW}%-10s${C_RESET} %s\n" "base"     "Debian bookworm (glibc 2.36) + CPython 3.11 / perl / busybox / bash / dpkg-deb"
+echo ""
+printf "  ${C_WHITE}layer commands${C_RESET}\n"
+printf "    ${C_GREEN}%-22s${C_RESET} %s\n" "wct-run FILE [ARGS]"  "run any x86_64 Linux ELF / #! script / .deb"
+printf "    ${C_GREEN}%-22s${C_RESET} %s\n" "wct-run --info FILE"  "show ELF ABI, loader and missing libraries"
+printf "    ${C_GREEN}%-22s${C_RESET} %s\n" "wct-pkg list"         "offline software repository + installed packages"
+printf "    ${C_GREEN}%-22s${C_RESET} %s\n" "wct-pkg install NAME" "install a .deb from /fat/compat/repo (persistent)"
+printf "    ${C_GREEN}%-22s${C_RESET} %s\n" "wct-pkg remove NAME"  "uninstall an app"
+printf "    ${C_GREEN}%-22s${C_RESET} %s\n" "lrun CMD..."          "native shell bridge: run Linux software, then return"
+echo ""
+printf "  ${C_YELLOW}%-10s${C_RESET} %s\n" "repo"     "${C_CYAN}${WCT_COMPAT}/repo${C_RESET}  (offline .deb + index.txt on the shared FAT32 volume)"
+printf "  ${C_YELLOW}%-10s${C_RESET} %s\n" "apps"     "${C_GREEN}${WCT_APPS}${C_RESET} (RAM, rebuilt on every boot from ${WCT_COMPAT}/apps/installed.list)"
+printf "  ${C_YELLOW}%-10s${C_RESET} %s\n" "state"    "${WCT_COMPAT}/apps/installed.list"
+echo ""
+if [ -s "${WCT_COMPAT}/apps/installed.list" ]; then
+    echo "  ${C_WHITE}installed packages${C_RESET}"
+    while IFS='|' read -r name rel kind; do
+        case "$name" in ''|'#'*) continue ;; esac
+        printf "    ${C_GREEN}%-14s${C_RESET} ${C_DIM}%-5s${C_RESET} %s\n" "$name" "$kind" "$rel"
+    done < "${WCT_COMPAT}/apps/installed.list"
+else
+    echo "  ${C_DIM}no packages installed yet - try: wct-pkg install cowsay${C_RESET}"
+fi
+echo ""
+echo "  ${C_DIM}try:${C_RESET} ${C_GREEN}wct-pkg list${C_RESET}  |  ${C_GREEN}wct-pkg install sl${C_RESET}  |  ${C_GREEN}wct-run --info /fat/data/README.TXT${C_RESET}"
+echo "  ${C_DIM}docs: /etc/wct-lcs.txt${C_RESET}"
+exit 0

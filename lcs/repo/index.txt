@@ -1,0 +1,13 @@
+# WCT-LCS offline repository index for wct-pkg
+# name|version|deb file|commands (comma separated, '-' = library)|deps (comma separated)|summary
+figlet|2.2.5-3+b1|figlet_2.2.5-3+b1_amd64.deb|figlet,figlet-figlet,chkfont,figlist,showfigfonts||ASCII art banners (figlet WCT-OS)
+nyancat|1.5.2-0.2|nyancat_1.5.2-0.2_amd64.deb|nyancat||Animated nyan cat in the terminal
+sl|5.02-1+b1|sl_5.02-1+b1_amd64.deb|sl|libncurses6,libtinfo6|Steam locomotive that runs across the screen
+cmatrix|2.0-3|cmatrix_2.0-3_amd64.deb|cmatrix|libncurses6,libtinfo6|Matrix digital rain
+cowsay|3.03+dfsg2-8|cowsay_3.03+dfsg2-8_all.deb|cowsay,cowthink|libtext-charwidth-perl|Talking cow and cowthink
+fortune-mod|1.99.1-7.3|fortune-mod_1.99.1-7.3_amd64.deb|fortune,strfile,unstr|librecode0,fortunes-min|Fortune cookie printer
+libncurses6|6.4-4|libncurses6_6.4-4_amd64.deb|-|libtinfo6|ncurses terminal library
+libtinfo6|6.4-4|libtinfo6_6.4-4_amd64.deb|-||ncurses terminfo library
+libtext-charwidth-perl|0.04-11|libtext-charwidth-perl_0.04-11_amd64.deb|-||perl character-width library (cowsay)
+librecode0|3.6-25|librecode0_3.6-25_amd64.deb|-||charset conversion library (fortune-mod)
+fortunes-min|1.99.1-7.3|fortunes-min_1.99.1-7.3_all.deb|-||built-in fortune cookie data files

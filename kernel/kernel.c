@@ -185,8 +185,10 @@ void *memmove(void *d, const void *s, unsigned long long n) { u8 *a = d; const u
 int memcmp(const void *a, const void *b, unsigned long long n) { const u8 *x = a, *y = b; while (n--) { if (*x != *y) return (int)*x - (int)*y; x++; y++; } return 0; }
 #include "pci.h"       /* PCI / PCIe config space, BARs, class-code scan */
 #include "proc.h"      /* user accounts, live task table (needs cur_uid for ramfs ownership) */
+#include "ring3.h"     /* CPL3 user processes, per-process page tables, PIT preemptive scheduler */
+#include "disk.h"      /* AHCI / legacy IDE / xHCI sector IO + GPT partition scan */
 #include "ramfs.h"
-#include "disk.h"      /* AHCI / legacy IDE sector IO + GPT scan for the WCTSTORE2 partition */
+#include "fat32.h"     /* real FAT32 filesystem: /WCTUSER holds all user files */
 #include "store.h"     /* persistent snapshot: ramfs files, accounts, theme, wall paper, icon layout */
 #include "gfx.h"
 #include "gterm.h"
@@ -697,11 +699,13 @@ void kernel_main(u64 magic, u64 info) {
     }
     set_theme(cur_theme);
     proc_init();
+    r3_init();          /* runtime GDT/TSS/IDT, PIT 100Hz, CPL3 preemptive process slots */
     ramfs_init();
     boot_epoch = k_epoch();
     ui_wp = 0; desk_sel = 0;
     log_add("WCT OS 2.0 - Kernel 1.0 (native Multiboot2)");
-    store_boot_load();          /* restore files / accounts / theme / icon layout from disk if present */
+    store_boot_load();          /* load FAT32 /WCTUSER + accounts / theme / icon layout from disk if present */
+    store_ramfs_seen = store_ramfs_hash();
     ser_s("STORE: mounted="); ser_h(store_mounted ? 1u : 0u); ser_s("\\n");
     net_init();
     if (net_kind == NIC_NONE) log_add("network: no supported wired NIC found (e1000 / RTL8139 / RTL8168-8111)");

@@ -1,21 +1,20 @@
-/* WCT-OS 2.0 persistent store: snapshot of ramfs + accounts + theme + desktop icon layout,
- * saved on the WCTSTORE2 GPT partition (inside the boot image / USB stick) through disk.h.
- * If no store partition is found the system still runs, just without persistence. */
+/* WCT-OS 2.0 persistent settings store on the WCTSTORE2 GPT partition.
+ * User files live on the real FAT32 partition (/WCTUSER, see fat32.h); this
+ * snapshot only keeps accounts, theme, wallpaper, icon layout, dock pins and
+ * UI preferences. */
 #ifndef WCT_STORE_H
 #define WCT_STORE_H
 
 #include "disk.h"
 
 #define STORE_MAGIC 0x32545357u   /* "WST2" */
-#define STORE_VER   5u
+#define STORE_VER   6u
 #define STORE_SECTORS_MAX 48
 #define STORE_ICON_MAX 48
 #define STORE_DOCK_MAX 12
 
 typedef struct {
     u32 magic, ver;
-    int ramfs_n;
-    RamFile ramfs[RAMFS_MAX];
     char user_name[24];       /* legacy mirror of the active user (for tools/debug) */
     char user_pass[24];
     int cur_theme, ui_wp;
@@ -25,11 +24,12 @@ typedef struct {
     int user_n;               /* number of normal accounts (1..USER_MAX) */
     int active_user;          /* last logged-in account index */
     UserAccount users[USER_MAX];
+    int drag_full;            /* 0 = ghost outline drag (default), 1 = live window drag */
     u32 csum;
 } StoreImg;
 
 static StoreImg store_img;
-static u8 store_io[STORE_SECTORS_MAX * 512] __attribute__((aligned(16)));   /* sector-padded staging buffer (StoreImg ~22.4KB) */
+static u8 store_io[STORE_SECTORS_MAX * 512] __attribute__((aligned(16)));
 static int store_mounted;
 static int store_dirty;
 #define STORE_SECTORS ((int)((sizeof(StoreImg) + 511) / 512))

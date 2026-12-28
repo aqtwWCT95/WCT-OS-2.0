@@ -44,7 +44,7 @@ static const WmApp wm_apps[APP_COUNT] = {
     { "监视器", 680, 520, 172, 116, 56, 0, "任务管理器 (实时进程表)",        "monitor",  wm_ent_monitor },
     { "时钟",   460, 520, 282, 104, 40, 0, "时钟窗口 (模拟 + 数字)",          "clock",    wm_ent_clock },
     { "系统",   700, 540, 162, 116, 48, 0, "系统信息 (关于)",                "system",   wm_ent_system },
-    { "设置",   720, 560, 146, 92,  64, 0, "系统设置 (账户/密码/外观)",      "settings", wm_ent_settings },
+    { "设置",   720, 620, 146, 72,  64, 0, "系统设置 (账户/密码/外观/拖动)",  "settings", wm_ent_settings },
     { "帮助",   640, 560, 212, 150, 32, 0, "桌面帮助窗口",                   "help",     wm_ent_help },
     { "游戏",   760, 600, 118,  64, 92, 0, "经典小游戏 (贪吃蛇/2048/扫雷)",   "games",    wm_ent_games },
     { "画图",   780, 600, 108,  64, 72, 0, "画图 (鼠标绘制)",                "paint",    wm_ent_paint },
@@ -298,7 +298,7 @@ static int wm_min_h(int app) {
     case APP_MONITOR:  return 420;
     case APP_CLOCK:    return 400;
     case APP_SYSTEM:   return 520;
-    case APP_SETTINGS: return 520;
+    case APP_SETTINGS: return 580;
     case APP_HELP:     return 520;
     case APP_GAMES:    return 500;
     case APP_PAINT:    return 500;
@@ -568,7 +568,7 @@ static void wm_resize(int slot, int mx, int my, int mode) {
     }
     wm_repaint_all();
 }
-/* ---- ghost-frame window drag (2px flat accent outline while dragging) ---- */
+/* ---- window drag: ghost 2px outline (default) or live full drag, switchable in Settings ---- */
 static void wm_drag(int slot, int cx, int cy) {
     Win *w = &wm_wins[slot];
     int offx = cx - w->x, offy = cy - w->y;
@@ -577,6 +577,30 @@ static void wm_drag(int slot, int cx, int cy) {
     int tx = w->x, ty = w->y;
     if (tx < 0) tx = 0; if (tx > maxx) tx = maxx;
     if (ty < 40) ty = 40; if (ty > maxy) ty = maxy;
+    if (store_img.drag_full) {
+        /* full drag: window itself follows the mouse every frame */
+        mouse_hide(); ms_enabled = 1;
+        for (;;) {
+            input_poll();
+            int nx = ms_x - offx, ny = ms_y - offy;
+            if (nx < 0) nx = 0; if (nx > maxx) nx = maxx;
+            if (ny < 40) ny = 40; if (ny > maxy) ny = maxy;
+            if (nx != w->x || ny != w->y) {
+                w->x = nx; w->y = ny;
+                w->s_win_x = nx; w->s_win_y = ny;
+                wm_repaint_all();
+            }
+            if (!(ms_btn & 1)) break;
+            __asm__ volatile("pause");
+        }
+        ms_click_x = -1;
+        wm_repaint_all();
+        if (w->used && w->alive && w->waiting) {
+            wm_resume(slot, EV_DRAG);     /* app redraws its canvas using the new win_x/win_y */
+            wm_repaint_all();
+        }
+        return;
+    }
     dr_w = w->w; dr_h = w->h; dr_x = tx; dr_y = ty;
     mouse_hide(); ms_enabled = 1;
     dr_save(); dr_draw(); mouse_show();

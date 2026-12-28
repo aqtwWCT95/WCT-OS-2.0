@@ -19,8 +19,13 @@
 #define CELL_W 112
 #define CELL_H 104
 #define ICON_SZ 56
-#define DESK_MAX_ROWS 6
 #define DESK_ICON_MAX 48
+static int desk_max_rows(void) {
+    int r = ((int)fb_h - 130) / CELL_H;
+    if (r < 6) r = 6;
+    if (r > 8) r = 8;
+    return r;
+}
 static int desk_sel;
 static int desk_theme_x0 = -1, desk_theme_x1 = -1, desk_wp_x0 = -1, desk_wp_x1 = -1;
 /* floating dock pinned entries: app id 0..9, or 100 + ramfs index for desktop files/folders */
@@ -38,11 +43,6 @@ static int store_streq(const char *a, const char *b) {
     return a[i] == b[i];
 }
 static int store_live_differs(void) {
-    if (store_img.ramfs_n != ramfs_n) return 1;
-    for (int i = 0; i < ramfs_n; i++) {
-        const u8 *a = (const u8 *)&ramfs[i], *b = (const u8 *)&store_img.ramfs[i];
-        for (unsigned k = 0; k < sizeof(RamFile); k++) if (a[k] != b[k]) return 1;
-    }
     if (store_img.user_n != user_n || store_img.active_user != active_user) return 1;
     for (int i = 0; i < user_n; i++) {
         const u8 *a = (const u8 *)&accounts[i], *b = (const u8 *)&store_img.users[i];
@@ -57,8 +57,6 @@ static int store_live_differs(void) {
 }
 static void store_save_now(void) {
     store_img.magic = STORE_MAGIC; store_img.ver = STORE_VER;
-    store_img.ramfs_n = ramfs_n;
-    for (int i = 0; i < ramfs_n; i++) store_img.ramfs[i] = ramfs[i];
     str_copy(store_img.user_name, cur_user_name, (int)sizeof(store_img.user_name));
     str_copy(store_img.user_pass, cur_user_pass, (int)sizeof(store_img.user_pass));
     store_img.user_n = user_n; store_img.active_user = active_user;
@@ -75,15 +73,31 @@ static void store_save_now(void) {
     }
     store_dirty = 0;
 }
+static u32 store_ramfs_hash(void) {
+    u32 h = 2166136261u;
+    for (int i = 0; i < ramfs_n; i++) {
+        const u8 *p = (const u8 *)&ramfs[i];
+        for (unsigned k = 0; k < sizeof(RamFile); k++) { h ^= p[k]; h *= 16777619u; }
+    }
+    h ^= (u32)ramfs_n; h *= 16777619u;
+    return h;
+}
+static u32 store_ramfs_seen;
 static void store_poll(void) {
+    if (f32.ok) {
+        u32 h = store_ramfs_hash();
+        if (h != store_ramfs_seen) {
+            if (fat32_sync_user()) store_ramfs_seen = h;
+        }
+    }
     if (!store_mounted) { store_dirty = 0; return; }
     if (store_dirty || store_live_differs()) store_save_now();
 }
 static void store_sync(void) { store_poll(); }
 static void store_boot_load(void) {
-    store_img.ramfs_n = -1;
     store_img.csum = 0;
     dk_init();
+    fat32_init();               /* real FAT32 filesystem: load /WCTUSER into ramfs (or create it) */
     store_mounted = dk_store_ok;
     if (!store_mounted) return;
     int nsec = STORE_SECTORS;
@@ -92,16 +106,7 @@ static void store_boot_load(void) {
     memcpy(&store_img, store_io, sizeof(StoreImg));
     if (store_img.magic != STORE_MAGIC || store_img.ver != STORE_VER) return;
     if (store_img.csum != store_csum(&store_img)) return;
-    int n = store_img.ramfs_n;
-    if (n < 1 || n > RAMFS_MAX) return;
-    if (!store_img.ramfs[0].is_dir) return;
-    for (int i = 0; i < n; i++) {
-        if (store_img.ramfs[i].size < 0 || store_img.ramfs[i].size >= RAMFS_SIZE) return;
-        if (store_img.ramfs[i].parent >= n) return;
-        if (store_img.ramfs[i].parent < -1) return;
-    }
-    ramfs_n = n;
-    for (int i = 0; i < n; i++) ramfs[i] = store_img.ramfs[i];
+    store_img.drag_full = store_img.drag_full ? 1 : 0;
     if (store_img.user_n >= 1 && store_img.user_n <= USER_MAX) {
         user_n = store_img.user_n;
         for (int i = 0; i < USER_MAX; i++) accounts[i] = store_img.users[i];
@@ -134,6 +139,7 @@ static void store_boot_load(void) {
     }
     for (int i = 0; i < STORE_ICON_MAX; i++)
         if (store_img.icon_x[i] < -100 || store_img.icon_x[i] > 2048 || store_img.icon_y[i] < -100 || store_img.icon_y[i] > 1024) store_img.icon_set[i] = 0;
+    store_ramfs_seen = store_ramfs_hash();
 }
 static u64 desk_tsc_hz;
 static inline u64 desk_rdtsc(void) { u32 lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); return ((u64)hi << 32) | lo; }
@@ -164,7 +170,7 @@ static int desk_icon_hit(int mx, int my) {
     int fs[RAMFS_MAX]; int nfs = desk_fs_list(fs); int total = N_ICONS + nfs;
     for (int i = 0; i < total; i++) {
         if (total > 0 && i >= DESK_ICON_MAX) break;
-        if (!desk_pos_set[i] && i / ICON_COLS >= DESK_MAX_ROWS) continue;
+        if (!desk_pos_set[i] && i / ICON_COLS >= desk_max_rows()) continue;
         int x, y; desk_icon_origin(i, &x, &y);
         if (mx >= x && mx < x + CELL_W && my >= y - 6 && my < y + CELL_H - 6) return i;
     }
@@ -202,7 +208,7 @@ static void draw_desktop(void) {
     if (desk_sel < 0) desk_sel = 0;
     for (int i = 0; i < total; i++) {
         if (i >= DESK_ICON_MAX) break;
-        if (!desk_pos_set[i] && i / ICON_COLS >= DESK_MAX_ROWS) continue;
+        if (!desk_pos_set[i] && i / ICON_COLS >= desk_max_rows()) continue;
         int cx0, cy0; desk_icon_origin(i, &cx0, &cy0);
         if (i == desk_sel && wm_active == 0) {
             g_round(cx0 + 2, cy0 - 6, CELL_W - 4, CELL_H - 10, 14, mixc(p->w1, p->accent, 95));

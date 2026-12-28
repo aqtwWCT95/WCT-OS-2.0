@@ -1,13 +1,13 @@
-# Build WCT OS 2.0: kernel ELF -> GRUB standalone BOOTX64.EFI -> 64 MiB USB image
+# Build WCT OS 2.0: kernel ELF -> GRUB standalone BOOTX64.EFI -> USB image (default 128 MiB)
 #
 #   .\build-usb.ps1
-#   .\build-usb.ps1 -SizeMB 64 -Output dist\WCT-OS-2.0-USB.img
+#   .\build-usb.ps1 -SizeMB 128 -Output dist\WCT-OS-2.0-USB.img
 #
 # Requires: MinGW-w64 gcc/ld/objcopy (x86_64), Python 3, GRUB x86_64-efi tools.
 # Set WCT_MINGW / WCT_PYTHON / WCT_GRUB_DIR to override auto-detected paths.
 # WCT_GRUB_DIR must contain grub-mkstandalone.exe and x86_64-efi\.
 param(
-    [int]$SizeMB = 64,
+    [int]$SizeMB = 128,
     [string]$Output = "dist\WCT-OS-2.0-USB.img"
 )
 $ErrorActionPreference = 'Stop'

@@ -34,7 +34,7 @@ STORE_MAGIC = b"WCTSTORE2"
 
 RESERVED = 32
 NUM_FATS = 2
-SPC = 1 if IMAGE_SIZE <= 64 * 1024 * 1024 else 4
+SPC = 1 if IMAGE_SIZE <= 64 * 1024 * 1024 else (2 if IMAGE_SIZE <= 128 * 1024 * 1024 else (4 if IMAGE_SIZE <= 256 * 1024 * 1024 else 8))
 CLUSTER_SIZE = SECTOR * SPC
 FIXED_DATE = ((2026 - 1980) << 9) | (11 << 5) | 7
 FIXED_TIME = (9 << 11) | (0 << 5) | 0

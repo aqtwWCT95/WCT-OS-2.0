@@ -4,7 +4,7 @@
 #ifndef WCT_SETTINGS_H
 #define WCT_SETTINGS_H
 
-static int st_rect[12][4];      /* clickable regions computed while drawing: [id] = x0,y0,x1,y1 */
+static int st_rect[16][4];      /* clickable regions computed while drawing: [id] = x0,y0,x1,y1 */
 static void st_set(int id, int x0, int y0, int x1, int y1) {
     st_rect[id][0] = x0; st_rect[id][1] = y0; st_rect[id][2] = x1; st_rect[id][3] = y1;
 }
@@ -34,7 +34,7 @@ static void st_field(const Pal *p, const char *text, int len, int mask, int x, i
 
 static void app_settings(void) {
     int mode = 0;              /* 0 main, 1 edit username, 2 change password, 3 draw custom avatar */
-    int focus = 0;             /* focused main button id 0..9 */
+    int focus = 0;             /* focused main button id 0..10 */
     int fld = 0;               /* focused password field 0..2 */
     char f1[24], f2[24], f3[24]; int n1 = 0, n2 = 0, n3 = 0;
     f1[0] = f2[0] = f3[0] = 0;
@@ -42,13 +42,13 @@ static void app_settings(void) {
     int ed_col = 1;
     avatar_px_default(ed_px);
     char msg[110]; msg[0] = 0; int msg_ok = 0;
-    if (!wm_active) { win_x = 146; win_y = 92; win_w = 720; win_h = 560; }
+    if (!wm_active) { win_x = 146; win_y = 72; win_w = 720; win_h = 620; }
     int tp = proc_app_start("settings", "系统设置 (账户/密码/外观)", 64);
     int done = 0;
     while (!done) {
         const Pal *p = pal();
         int wx = win_x, wy = win_y, ww = win_w, wh = win_h, bx, by;
-        for (int i = 0; i < 12; i++) st_set(i, -1, -1, -1, -1);
+        for (int i = 0; i < 16; i++) st_set(i, -1, -1, -1, -1);
         char title[64];
         if (mode == 3) app_title_cat(title, 64, "设置 - 自绘头像", "");
         else app_title_cat(title, 64, "设置 - 系统设置", "");
@@ -85,7 +85,10 @@ static void app_settings(void) {
             st_button(p, 4, "<", bx + 80, y - 4, 36, 30, 0);
             g_text(bx + 140, y, wp_names[ui_wp], p->accent);
             st_button(p, 5, ">", bx + 300, y - 4, 36, 30, 0);
-            g_text(bx + 360, y, "星空 / 霓虹网格 / 渐变 / 怀旧蓝天", p->dim); y += 50;
+            g_text(bx + 360, y, "星空 / 霓虹网格 / 渐变 / 怀旧蓝天", p->dim); y += 48;
+            g_text(bx, y, "窗口拖动", p->dim);
+            st_button(p, 10, store_img.drag_full ? "完整拖动（实时跟随）" : "幽灵框（极简 2px 边框）", bx + 110, y - 4, 280, 30, focus == 10);
+            g_text(bx + 404, y, "点击切换，立即生效并持久化", p->dim); y += 46;
             g_text(bx, y, "会话", p->accent);
             g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 30;
             st_button(p, 6, "锁定屏幕", bx, y, 180, 36, focus == 6);
@@ -187,12 +190,12 @@ static void app_settings(void) {
                 }
                 continue;
             }
-            for (int i = 0; i < 10; i++) if (st_hit(i, mx, my)) { focus = i; act = i; break; }
+            for (int i = 0; i < 11; i++) if (st_hit(i, mx, my)) { focus = i; act = i; break; }
             if (act < 0) continue;
         } else if (mode == 0) {
             if (c == 27) { done = 1; continue; }
-            if (c == K_UP || c == K_LEFT) { focus = (focus + 9) % 10; continue; }
-            if (c == K_DOWN || c == K_RIGHT) { focus = (focus + 1) % 10; continue; }
+            if (c == K_UP || c == K_LEFT) { focus = (focus + 10) % 11; continue; }
+            if (c == K_DOWN || c == K_RIGHT) { focus = (focus + 1) % 11; continue; }
             if (c == '\n' || c == '\r' || c == ' ') { act = focus; }
             else continue;
         } else if (mode == 1) {
@@ -237,7 +240,7 @@ static void app_settings(void) {
             }
             else continue;
         }
-        if (act < 0 || act > 9) continue;
+        if (act < 0 || act > 10) continue;
         if (mode == 0 && act == 8) {
             int av = accounts[active_user].avatar;
             if (av == AVATAR_CUSTOM || av >= AVATAR_PRESETS - 1) av = 0;
@@ -258,6 +261,11 @@ static void app_settings(void) {
         else if (act == 3) { set_theme((cur_theme + 1) % N_THEMES); }
         else if (act == 4) { wp_cycle(-1); }
         else if (act == 5) { wp_cycle(1); }
+        else if (act == 10) {
+            store_img.drag_full = store_img.drag_full ? 0 : 1;
+            store_dirty = 1; msg_ok = 1;
+            str_copy(msg, store_img.drag_full ? "窗口拖动：完整拖动（窗口实时跟随鼠标）" : "窗口拖动：幽灵框（拖动时只显示 2px 极简边框）", sizeof(msg));
+        }
         else if (act == 6 || act == 7) { store_sync(); mode_request = 3; done = 1; }
         else if (act == 9) {
             if (mode == 0) {
@@ -288,7 +296,7 @@ static void app_settings(void) {
                 }
             }
         }
-        if (act >= 2 && act <= 9) store_poll();   /* theme / wallpaper / account changes -> save */
+        if ((act >= 2 && act <= 10)) store_poll();   /* theme / wallpaper / drag mode / account changes -> save */
     }
     proc_app_end(tp);
     ui_close_reset(); ui_drag_reset();

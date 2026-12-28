@@ -154,6 +154,7 @@ static const CmdDesc cmd_table[] = {
     { "sleep",    "<sec>",            "wait N seconds" },
     { "rand",     "[max]",            "random number from 0..max-1" },
     { "mpy",      "[file] | -c <code>", "embedded MicroPython REPL / run a .py script" },
+    { "ring3",    "[ticks]",         "run 2 CPL3 user processes preemptively (isolated CR3)" },
     { "linux",    "[applet...]",      "run Linux program (native Linux ABI layer)" },
     { "native",   "",                 "enter the full-screen native text terminal" },
     { "lxrun",    "[applet...]",      "run Linux ELF64 binary (native ABI layer)" },
@@ -971,6 +972,14 @@ static void run_command(int n) {
         else kputs("dhcp: 超时：未收到 DHCP 服务器响应\r\n");
     }
     else if (!strcmp_k(c, "mpy")) { mpy_cmd(cmd_raw); }
+    else if (!strcmp_k(c, "ring3")) {
+        int ticks = nt >= 2 ? parse_int(tok[1]) : 60;
+        if (ticks < 10) ticks = 10;
+        if (ticks > 600) ticks = 600;
+        kprintf("ring3: 启动 2 个 CPL3 用户进程，独立页表 (CR3)，PIT 100Hz 抢占，运行 %d ticks...\r\n", ticks);
+        int sw = r3_demo(ticks);
+        kprintf("ring3: 完成，抢占切换 %d 次（串口日志 [ring3] 可查看 CR3/pid 切换）\r\n", sw);
+    }
     else if (!strcmp_k(c, "linux") || !strcmp_k(c, "lxrun") || !strcmp_k(c, "lx")) {
         if (nt < 2) {
             kputs("WCT OS Linux compatibility layer (native Linux x86-64 ABI)\r\n");

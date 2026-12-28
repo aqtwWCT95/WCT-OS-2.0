@@ -3,9 +3,9 @@
 #ifndef WCT_RAMFS_H
 #define WCT_RAMFS_H
 
-#define RAMFS_MAX 16
+#define RAMFS_MAX 24
 #define RAMFS_NAME 32
-#define RAMFS_SIZE 1024
+#define RAMFS_SIZE 2048
 
 typedef struct {
     char name[RAMFS_NAME];
@@ -131,7 +131,7 @@ static void ramfs_init(void) {
     ramfs_mkdir_child(0, "docs", 0);
     ramfs_puts_child(0, "readme.txt",
         "欢迎使用 WCT OS 2.0！\r\n"
-        "这是内存文件系统 (ramfs) 里的示例文件（属于 root，只读）。\r\n"
+        "用户文件保存在真实 FAT32 分区的 /WCTUSER 目录中（属于 root 的示例只读）。\r\n"
         "\r\n"
         "桌面：单击图标打开应用，拖动标题栏移动窗口，右上角 × 关闭。\r\n"
         "终端：mkdir / touch / write 新建的文件夹和文件会出现在桌面上。\r\n"

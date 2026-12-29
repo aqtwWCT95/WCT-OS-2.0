@@ -243,9 +243,9 @@ WCT OS 2.0 内置自研应用下载系统：独立应用仓库 **WCT-OS-Apps**�
 app|id|name|version|author|desc|file|size|fnv|icon|color|tag
 ```
 
-WCT App Script v1 是声明式绘图指令 + 轻量整数 VM：`clear/text/heading/rect/circle/line/bar/button`、变量赋值与四则表达式、`if expr op expr goto label`、`goto`、`wait`、`exit`；文本支持 `{var}`、`{time}`、`{date}`、`{user}`、`{app}`，内置 `width/height/key/clickx/clicky/sec/min/hour/day/month/year/uptime`；`wait` 接收点击、按键、窗口缩放/拖动与每秒 `EV_TICK`。
+WCT App Script v1 是声明式绘图指令 + 轻量整数 VM：`clear/text/heading/rect/circle/line/bar/button`、变量赋值与四则表达式、`if expr op expr goto label`、`goto`、`wait`、`exit`；文本支持 `{var}`、`{time}`、`{date}`、`{user}`、`{app}`，内置 `width/height/key/clicked/clickx/clicky/rand/sec/min/hour/day/month/year/uptime`（`rand` 为运行时 xorshift32 伪随机数，`clicked` 为点击事件标记）；`wait` 接收点击、按键、窗口缩放/拖动与每秒 `EV_TICK`。
 
-示例应用：`hello`（Hello WCT）、`counter`（计数器）、`colorlab`（配色实验室）、`clock`（桌面时钟，每秒刷新）、`calc`（迷你计算器）。
+示例与游戏应用：`hello`（Hello WCT）、`counter`（计数器）、`colorlab`（配色实验室）、`clock`（桌面时钟，每秒刷新）、`calc`（迷你计算器）；游戏类有 `guess`（猜数字）、`rps`（石头剪刀布）、`slots`（幸运老虎机）、`dice`（骰子比大小）、`mole`（打地鼠）。
 
 内核实现：`kernel/wctmeta.h`（元数据/FNV）、`kernel/appstore.h`（HTTP 下载与 `app` 命令）、`kernel/wctapp.h`（WCT App Runtime 1 窗口宿主与脚本解释器）、`wm.h`（`APP_WCTAPP` 窗口、菜单与 `EV_TICK`）、`ramfs.h`（`.wctapp` 识别）。
 

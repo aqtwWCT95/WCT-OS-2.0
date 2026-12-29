@@ -37,6 +37,8 @@ typedef struct {
     int pc, frame_pc;
     int exit, key;
     int clickx, clicky;
+    int clicked;
+    u32 rng;
     int hour, minute, second, year, month, day;
     WcpBtn btns[WCP_BTNS];
     int btn_n;
@@ -74,8 +76,17 @@ static void wcp_set_time(WcpState *st) {
     cmos_now(&st->year, &st->month, &st->day, &st->hour, &st->minute, &st->second);
 }
 
+static int wcp_rand(WcpState *st) {
+    u32 x = st->rng ? st->rng : 0x9E3779B9u;
+    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+    st->rng = x ? x : 1;
+    return (int)(x & 0x7FFF);
+}
+
 static int wcp_get_var(WcpState *st, const char *name) {
     if (!strcmp_k(name, "key")) return st->key;
+    if (!strcmp_k(name, "rand")) return wcp_rand(st);
+    if (!strcmp_k(name, "clicked")) return st->clicked;
     if (!strcmp_k(name, "clickx")) return st->clickx;
     if (!strcmp_k(name, "clicky")) return st->clicky;
     if (!strcmp_k(name, "width")) return st->vw;
@@ -246,7 +257,9 @@ static void wcp_expand(WcpState *st, const char *src, char *out, int cap) {
             for (int q = 0; q < st->var_n; q++)
                 if (!strcmp_k(st->var_name[q], nm)) { val = st->var_val[q]; found = 1; break; }
             if (!found) {
-                if (!strcmp_k(nm, "uptime")) { val = (int)uptime_sec(); found = 1; }
+                if (!strcmp_k(nm, "rand")) { val = wcp_rand(st); found = 1; }
+                else if (!strcmp_k(nm, "clicked")) { val = st->clicked; found = 1; }
+                else if (!strcmp_k(nm, "uptime")) { val = (int)uptime_sec(); found = 1; }
                 else if (!strcmp_k(nm, "sec")) { val = st->second; found = 1; }
                 else if (!strcmp_k(nm, "min")) { val = st->minute; found = 1; }
                 else if (!strcmp_k(nm, "hour")) { val = st->hour; found = 1; }
@@ -485,6 +498,10 @@ static void app_wctapp(int ridx) {
     st.len = len;
     if (wct_parse_meta(st.data, st.len, &st.meta) != 0) return;
     st.pc = st.meta.body_off;
+    wcp_set_time(&st);
+    st.rng = ((u32)st.hour * 3600u + (u32)st.minute * 60u + (u32)st.second) ^
+             ((u32)uptime_sec() * 2654435761u) ^ 0x9E3779B9u;
+    if (!st.rng) st.rng = 1;
     wcp_scan_labels(&st);
     if (!wm_active) { win_x = 160; win_y = 90; win_w = 780; win_h = 570; }
     int tp = proc_app_start("wctapp", st.meta.name, 72);
@@ -509,9 +526,11 @@ static void app_wctapp(int ridx) {
         if (st.exit) break;
         (void)waited;
         mouse_show();
+        st.clicked = 0;
         int ev = ui_get_event();
         if (ev == EV_DRAG || ev == EV_RESIZE) { st.pc = frame_pc; continue; }
         if (ev == EV_CLICK) {
+            st.clicked = 1;
             int mx = ui_click_x, my = ui_click_y;
             if (ui_close_hit(mx, my)) break;
             st.clickx = mx - vx; st.clicky = my - vy;

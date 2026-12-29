@@ -233,7 +233,7 @@ WCT OS 2.0 的应用下载系统由独立仓库 **WCT-OS-Apps**（<https://githu
 
 - `kernel/wctmeta.h`：`WctMeta` 元数据结构、`wct_parse_meta()` 解析 `WCTAPP 1` 头与 `key=value` 行，`wct_fnv1a()` 计算 32 位 FNV-1a 校验。
 - `kernel/appstore.h`：实现 `cmd_app()` 及 `app search/install/list/info/run/remove/update/source`；下载走 `net_http_get()`（仅 HTTP），索引格式为 `WCTSTORE1` + `app|id|name|version|author|desc|file|size|fnv|icon|color|tag` 行；包写入 RAMFS `/apps/<id>.wctapp`，随 `store_poll()` 落盘到 FAT32 `/WCTUSER/apps/`。`source.txt` 保存自定义 HTTP 应用源；未设置时默认 `http://raw.githack.com/aqtwWCT95/WCT-OS-Apps/main/` 并回退 `http://api.allorigins.win/raw?url=...`（因为网络栈没有 TLS）。
-- `kernel/wctapp.h`：`app_wctapp(fi)` 在窗口协程中运行 `.wctapp`，由 `WmApp` 的 `APP_WCTAPP` 宿主调度；解释 WCT App Script v1（`clear/text/heading/rect/circle/line/bar/button/变量赋值/if goto/goto/wait/exit`）。`wait` 接收 `EV_CLICK`、按键、`EV_DRAG/EV_RESIZE` 与每秒 `EV_TICK`（`wm_tick()` 对 `APP_WCTAPP` 发送）；`g_text_big()` 已支持 UTF-8 中文缩放标题。
+- `kernel/wctapp.h`：`app_wctapp(fi)` 在窗口协程中运行 `.wctapp`，由 `WmApp` 的 `APP_WCTAPP` 宿主调度；解释 WCT App Script v1（`clear/text/heading/rect/circle/line/bar/button/变量赋值/if goto/goto/wait/exit`）。`wait` 接收 `EV_CLICK`、按键、`EV_DRAG/EV_RESIZE` 与每秒 `EV_TICK`（`wm_tick()` 对 `APP_WCTAPP` 发送）；`g_text_big()` 已支持 UTF-8 中文缩放标题。运行时提供内置变量 `rand`（xorshift32 伪随机 0~32767，种子来自 CMOS 时间与 uptime）和 `clicked`（点击事件为 1，其余事件为 0），便于实现游戏逻辑。
 - `wm.h` / `apps.h` / `desktop.h`：桌面图标、文件管理器、Dock 固定项打开 `.wctapp` 时走 `APP_WCTAPP`；`app run` 设置 `pending_app_run`，桌面循环顶部消费后 `wm_open(APP_WCTAPP, fi)`。
 - `kernel/ramfs.h` 提供 `ramfs_is_wctapp_name()` / `ramfs_is_wctapp()`。
 

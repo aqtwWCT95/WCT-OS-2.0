@@ -55,7 +55,7 @@ $outEfi = Join-Path $root 'boot_k\esp\EFI\BOOT\BOOTX64.EFI'
 $grubArgs = @('-O','x86_64-efi','-d',$grubModDir,'-o',$outEfi,
     '--modules=part_gpt part_msdos fat normal multiboot2 search search_fs_file configfile all_video gfxterm font',
     'boot/grub/grub.cfg=boot_k/grub.cfg',
-    'boot/busybox=' + $busybox,
+    ('boot/busybox=' + $busybox),
     'boot/grub/fonts/unicode.pf2=boot_k/grub_font.pf2')
 foreach ($m in @('720','768','900','1080','1440','1024')) {
     $grubArgs += ('boot/WCT-' + $m + '.elf=' + (Join-Path $videoDir ('WCT-OS-kernel-' + $m + '.elf')))

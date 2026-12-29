@@ -1,5 +1,5 @@
 /* lxabi.h — WCT-OS kernel native Linux x86-64 ABI layer
- * Kios-style: our own ELF64 loader + SYSCALL dispatch, no VM, ring0.
+ * WCT OS 2.0 built-in Linux x86-64 ABI layer: own ELF64 loader + SYSCALL dispatch, no VM, ring0.
  * Executes static ELF64 (ET_EXEC) Linux binaries against kernel services. */
 #ifndef WCT_LXABI_H
 #define WCT_LXABI_H
@@ -149,7 +149,7 @@ static int lx_fd_alloc(int dir, int idx) {
 }
 static int lx_is_busybox(const char *p) {
     if (!p) return 0;
-    return (!strcmp_k(p, "/compat/bin/busybox") || !strcmp_k(p, "/bin/busybox") || !strcmp_k(p, "/bin/busybox.static") || !strcmp_k(p, "/proc/self/exe"));
+    return (!strcmp_k(p, "/busybox") || !strcmp_k(p, "/compat/bin/busybox") || !strcmp_k(p, "/bin/busybox") || !strcmp_k(p, "/bin/busybox.static") || !strcmp_k(p, "/proc/self/exe"));
 }
 static int lx_is_dir(const char *p) {
     return (p && (!strcmp_k(p, "/") || !strcmp_k(p, "/bin") || !strcmp_k(p, "/compat") || !strcmp_k(p, "/compat/bin") || !strcmp_k(p, ".")));
@@ -162,12 +162,9 @@ struct lx_timeval { i64 sec, usec; };
 struct lx_iovec { void *base; u64 len; };
 struct lx_win { u16 row, col, xp, yp; };
 
-void lx_dbg_print(u64 v) { ser_s("RET_RIP="); ser_h(v); ser_s(" RSP="); ser_h(lx_user_rsp); ser_s(" [rsp]="); ser_h(*(u64 *)lx_user_rsp); ser_s(" [+30]="); ser_h(*(u64 *)(lx_user_rsp + 0x30)); ser_s(" [+38]="); ser_h(*(u64 *)(lx_user_rsp + 0x38)); ser_s("\\n"); }
 static i64 lx_sys_write(long fd, const char *buf, u64 len) {
     if (fd != 1 && fd != 2) return -LX_EBADF;
-    ser_s("W0 ");
     for (u64 i = 0; i < len; i++) kputc(buf[i]);
-    ser_s("W1 ");
     return (long)len;
 }
 
@@ -200,7 +197,6 @@ static i64 lx_sys_mmap(u64 addr, u64 len, long fd, u64 off, u64 prot, u64 flags)
 
 i64 lx_syscall(u64 n, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6) {
     lx_syscall_count++;
-    ser_s("S "); ser_h(n); ser_s(" ["); ser_h(a1); ser_s(","); ser_h(a2); ser_s("]\\n");
     switch (n) {
     case 0: /* read */
         if (a1 == 0) return 0; /* EOF on console */
@@ -279,9 +275,11 @@ i64 lx_syscall(u64 n, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6) {
         lx_brk_cur = (u64)a1; return (long)lx_brk_cur; }
     case 63: { struct lx_utsname *u = (struct lx_utsname *)a1;
         lx_memset(u, 0, sizeof(*u));
-        const char *v[6] = { "Linux", "wct-os", "6.1.0-wct-kernel", "#1 WCT-OS native kernel (kios-style) x86_64", "x86_64", "(none)" };
+        const char *v[6] = { "Linux", "wct-os", "6.1.0-wct-kernel", "#1 WCT-OS native kernel x86_64", "x86_64", "(none)" };
         for (int i = 0; i < 6; i++) { int j = 0; while (v[i][j] && j < 64) { u->f[i][j] = v[i][j]; j++; } }
         return 0; }
+    case 105: case 106: return 0; /* setuid / setgid */
+    case 115: return 0; /* getgroups: no supplementary groups */
     case 39: case 186: case 102: case 104: case 107: case 108: return 1; /* pid/tid/uid/gid/euid/egid */
     case 110: return 0; /* ppid */
     case 121: case 122: return 0; /* getpgid/setpgid */
@@ -383,17 +381,8 @@ static int lx_run_program(char **argv, int argc) {
     lx_fd_reset(); lx_syscall_count = 0; lx_unsup_n = 0; lx_exit_code = -1;
     lx_kstack_top = (u64)(lx_kstack + sizeof(lx_kstack));
     lx_kstack_top &= ~15ULL;
-    kprintf("[lxrun] exec %s (entry %p, end %p)\r\n", argv[0] ? argv[0] : "?", (void *)ep[0], (void *)end);
     u64 sp = lx_build_stack(argv, argc, ep[0], phdr, phnum, phent, end);
-    ser_s("ENTER "); ser_h(ep[0]); ser_s(" SP "); ser_h(sp); ser_s("\\n");
     int code = lx_enter((void *)ep[0], (void *)sp);
-    ser_s("RETURNED\\n");
-    if (lx_unsup_n) {
-        kputs_a("[lxrun] unsupported syscalls:", 0x0E);
-        for (int i = 0; i < lx_unsup_n; i++) kprintf(" %u", lx_unsup[i]);
-        kputs("\r\n");
-    }
-    kprintf("[lxrun] exited, code %d, %u syscalls\r\n", code & 0xff, lx_syscall_count);
     return code & 0xff;
 }
 

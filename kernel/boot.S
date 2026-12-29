@@ -135,9 +135,25 @@ lx_enter:
     pushq %r14
     pushq %r15
     movq %rsp, lx_kernel_rsp(%rip)
+    movq %rcx, %rax
     movq %rdx, %rsp
-    xorq %rbp, %rbp
-    jmpq *%rcx
+    /* Linux process entry state: only rsp is defined; zero the rest.
+       In particular rdx (rtld_fini) must be 0, otherwise glibc calls it on exit. */
+    xorl %ebx, %ebx
+    xorl %ecx, %ecx
+    xorl %edx, %edx
+    xorl %esi, %esi
+    xorl %edi, %edi
+    xorl %ebp, %ebp
+    xorl %r8d, %r8d
+    xorl %r9d, %r9d
+    xorl %r10d, %r10d
+    xorl %r11d, %r11d
+    xorl %r12d, %r12d
+    xorl %r13d, %r13d
+    xorl %r14d, %r14d
+    xorl %r15d, %r15d
+    jmpq *%rax
 
 /* exit trampoline: eax = exit code, stack back to lx_enter frame */
 .global lx_exit_trampoline
@@ -229,13 +245,6 @@ lx_syscall_entry:
     andq $-513, %r11      /* keep IF=0: kernel polls the keyboard */
     pushq %r11
     popfq
-    pushq %rax
-    pushq %rcx
-    subq $32, %rsp
-    call lx_dbg_print
-    addq $32, %rsp
-    popq %rcx
-    popq %rax
     movq lx_user_rsp(%rip), %rsp
     jmpq *%rcx
 

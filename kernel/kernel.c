@@ -1,5 +1,5 @@
 /* WCT-OS native kernel — multiboot2, freestanding, VGA text + PS/2 keyboard,
- * 10 color themes including rainbow, kios-style native Linux ABI (lxrun).
+ * 10 color themes including rainbow, native Linux ABI layer (lxrun).
  * No UEFI firmware calls are used anywhere. */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32; typedef unsigned long long u64;
 typedef long long i64; typedef unsigned long long size_t_k;

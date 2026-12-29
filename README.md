@@ -3,6 +3,7 @@
 WCT OS 2.0 是一个从零编写的 **x86-64 原生操作系统**（内核 1.0）：由 GRUB2 以 Multiboot2 方式加载，进入 64 位长模式后完全使用自研内核、驱动与图形界面，不再调用 UEFI Boot/Runtime Services。它由 WCT-OS LTS 1.0 升级而来，但已重构为**可实体机 U 盘启动的完整系统**，并与原版 1.0 分为独立仓库维护。
 
 - 项目仓库：<https://github.com/aqtwWCT95/WCT-OS-2.0>
+- 官方网站：<https://aqtwWCT95.github.io/WCT-OS-2.0/>（源码位于本文档的 [`docs/`](docs/) 目录）
 - 作者：aqtwWCT95（哔哩哔哩 aqtwWCT95）
 - 许可证：**GNU Affero General Public License v3.0（AGPLv3）**，见 [`LICENSE`](LICENSE)
 - 内核：WCT OS Kernel 1.0（C + x86-64 汇编，Multiboot2 / UEFI 启动）

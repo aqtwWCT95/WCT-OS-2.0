@@ -1,6 +1,6 @@
 # WCT OS 2.0 开发手册
 
-本手册面向需要修改内核、驱动、桌面、浏览器或构建镜像的开发者。项目为 **WCT OS 2.0 / Kernel 1.0**，采用 AGPLv3 许可证，仓库：<https://github.com/aqtwWCT95/WCT-OS-2.0>。
+本手册面向需要修改内核、驱动、桌面、浏览器或构建镜像的开发者。项目为 **WCT OS 2.0 / Kernel 1.0**，采用 AGPLv3 许可证，仓库：<https://github.com/aqtwWCT95/WCT-OS-2.0>，官网：<https://aqtwWCT95.github.io/WCT-OS-2.0/>（源文件为 `docs/index.html`，GitHub Pages 从 `main` 分支 `/docs` 目录发布）。
 
 > 说明：WCT OS 2.0 是原生 x86-64 内核，不是 UEFI 应用，也不是 Linux 发行版。除 `third_party/micropython` 外，内核代码全部位于 `kernel/` 并以头文件形式由 `kernel/kernel.c` 单编译单元包含。修改后必须保持 `-ffreestanding` 环境可编译。
 

@@ -679,6 +679,7 @@ static u64 mb_mem_total_kb;
 /* ---------- modular OS parts ---------- */
 #include "palette.h"   /* true-color UI palettes per theme */
 #include "power.h"     /* ACPI S5 power management */
+#include "appstore.h"  /* WCT App Store: HTTP download/install/manage .wctapp packages */
 #include "shell.h"     /* wctsh: commands, completion, history, calc */
 #include "desktop.h"   /* wallpaper, icons, windows, GUI apps */
 #include "mp/mp_port.inc" /* embedded MicroPython runtime (mpy command) */

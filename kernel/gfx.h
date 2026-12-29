@@ -177,16 +177,58 @@ static int g_len(const char *s) {
 }
 static void g_text_c(int cx, int y, const char *s, u32 fg) { g_text(cx - g_len(s) / 2, y, s, fg); }
 static void g_text_big(int x, int y, const char *s, u32 fg, int sc) {
+    if (sc < 1) sc = 1;
     while (*s) {
-        u8 ch = (u8)*s++;
-        if (ch < 32 || ch > 126) ch = ' ';
-        const u8 *g = font8x16[ch - 32];
-        for (int r = 0; r < 16; r++) {
-            u8 bits = g[r];
-            if (!bits) continue;
-            for (int c = 0; c < 8; c++) if (bits & (0x80 >> c)) fb_fill(x + c * sc, y + r * sc, sc, sc, fg);
+        int cp = g_u8_next(&s);
+        if (cp == '\n') continue;
+        if (cp < 0x80) {
+            u8 ch = (u8)cp;
+            if (ch < 32 || ch > 126) ch = ' ';
+            const u8 *g = font8x16[ch - 32];
+            for (int r = 0; r < 16; r++) {
+                u8 bits = g[r];
+                if (!bits) continue;
+                for (int c = 0; c < 8; c++) if (bits & (0x80 >> c)) fb_fill(x + c * sc, y + r * sc, sc, sc, fg);
+            }
+            x += 8 * sc;
+        } else if (sc == 1) {
+            g_wide16(x, y, cp, fg);
+            x += 16;
+        } else {
+            int idx = zh_lookup((unsigned short)cp);
+            if (idx < 0) { g_text_big(x, y, "?", fg, sc); x += 8 * sc; continue; }
+            const unsigned char *g = &zh_aa[idx * 128];
+            if (sc == 2) {
+                /* fast 2x nearest-neighbour with alpha blend */
+                for (int r = 0; r < 16; r++) {
+                    const u8 *row = g + r * 8;
+                    for (int c = 0; c < 16; c += 2) {
+                        u8 v = row[c / 2];
+                        unsigned a0 = v >> 4, a1 = v & 15;
+                        if (a0) {
+                            g_blend_a(x + c * 2, y + r * 2, fg, a0); g_blend_a(x + c * 2 + 1, y + r * 2, fg, a0);
+                            g_blend_a(x + c * 2, y + r * 2 + 1, fg, a0); g_blend_a(x + c * 2 + 1, y + r * 2 + 1, fg, a0);
+                        }
+                        if (a1) {
+                            int xx = x + (c + 1) * 2;
+                            g_blend_a(xx, y + r * 2, fg, a1); g_blend_a(xx + 1, y + r * 2, fg, a1);
+                            g_blend_a(xx, y + r * 2 + 1, fg, a1); g_blend_a(xx + 1, y + r * 2 + 1, fg, a1);
+                        }
+                    }
+                }
+            } else {
+                for (int r = 0; r < 16; r++)
+                    for (int c = 0; c < 16; c++) {
+                        u8 byte = g[r * 8 + c / 2];
+                        unsigned a = (c & 1) ? (byte & 15) : (byte >> 4);
+                        if (!a) continue;
+                        for (int dy = 0; dy < sc; dy++)
+                            for (int dx = 0; dx < sc; dx++)
+                                g_blend_a(x + c * sc + dx, y + r * sc + dy, fg, a);
+                    }
+            }
+            x += 16 * sc;
         }
-        x += 8 * sc;
     }
 }
 

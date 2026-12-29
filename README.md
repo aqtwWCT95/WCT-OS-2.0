@@ -4,6 +4,7 @@ WCT OS 2.0 是一个从零编写的 **x86-64 原生操作系统**（内核 1.0�
 
 - 项目仓库：<https://github.com/aqtwWCT95/WCT-OS-2.0>
 - 官方网站：<https://aqtwWCT95.github.io/WCT-OS-2.0/>（源码位于本文档的 [`docs/`](docs/) 目录）
+- 应用商店仓库：<https://github.com/aqtwWCT95/WCT-OS-Apps>（商店页：<https://aqtwWCT95.github.io/WCT-OS-Apps/>）
 - 作者：aqtwWCT95（哔哩哔哩 aqtwWCT95）
 - 许可证：**GNU Affero General Public License v3.0（AGPLv3）**，见 [`LICENSE`](LICENSE)
 - 内核：WCT OS Kernel 1.0（C + x86-64 汇编，Multiboot2 / UEFI 启动）
@@ -19,6 +20,7 @@ WCT OS 2.0 是一个从零编写的 **x86-64 原生操作系统**（内核 1.0�
 - [桌面与交互](#桌面与交互)
 - [内置应用](#内置应用)
 - [终端与命令](#终端与命令)
+- [WCT 应用商店与 .wctapp 架构](#wct-应用商店与-wctapp-架构)
 - [多用户系统](#多用户系统)
 - [文件系统与持久化](#文件系统与持久化)
 - [硬件驱动](#硬件驱动)
@@ -66,8 +68,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
 | 显示 | 16/24/32bpp GOP 帧缓冲、720p/768p/900p/1080p/1440p/1024×768 六档分辨率、720p 默认、设置中修改并持久化 |
 | 桌面 | 11 套主题、4 种壁纸、4 列图标网格、桌面右键菜单、图标拖拽、半透明悬浮 Dock、Dock 固定、红点运行指示/红线隐藏指示、独立电源按钮 |
 | 窗口 | 最多 6 个多窗口、四边/四角自由缩放、最大化/还原、幽灵框/完整拖动切换、打开关闭动画、脏矩形局部渲染 |
-| 应用 | 终端、文件、编辑器、计算器、主题、监视器、时钟、系统信息、设置、帮助、小游戏、画图/BMP 查看器、浏览器 |
-| 终端 | 65 条命令、Tab 补全、历史、行内建议、块光标闪烁、nano 风格全屏编辑器、脚本执行、包/API 演示 |
+| 应用 | 终端、文件、编辑器、计算器、主题、监视器、时钟、系统信息、设置、帮助、小游戏、画图/BMP 查看器、浏览器、WCT 应用宿主 |
+| 终端 | 66 条命令、Tab 补全、历史、行内建议、块光标闪烁、nano 风格全屏编辑器、脚本执行、包/API 演示、app 应用商店 |
 | 多用户 | 最多 8 个账户、头像横向轮播登录、密码登录、用户注册、6 种预设头像 + 24×24 自绘头像、root/sudo 权限 |
 | 输入法 | 内置离线拼音词库，中文/英文输入切换（`Ctrl+Space`），候选栏选择 |
 | 文件系统 | 真实 FAT32 驱动（LFN 中文长文件名）、RAMFS 缓存 + `/WCTUSER` 落盘、`WCTSTORE` 设置快照（CRC 校验） |
@@ -76,6 +78,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
 | 存储驱动 | PCI/PCIe、AHCI（SATA，含 64 位 ABAR）、IDE PIO 备用、xHCI U 盘 Bulk-Only 存储 |
 | USB | xHCI（多主板 PCI 路由扫描、BIOS/OS 握手、复杂枚举）、EHCI 伴生控制器、USB HID 键鼠、PS/2 回退 |
 | 网络 | e1000、RTL8139、RTL8168/8111 PCIe、USB 有线网卡（CDC ECM / RTL8152 系列 / ASIX）；ARP、IPv4、ICMP、DHCP、DNS、TCP/UDP、HTTP 客户端 |
+| 应用商店 | 自研 `.wctapp` 应用包与 WCT App Runtime v1；HTTP 下载/校验/安装/搜索/更新/卸载，`/apps` 落盘到 FAT32 |
 | 浏览器 | 自研 HTML/CSS 子集渲染器：DOM、选择器、常见 CSS、块/行内布局、表格、列表、表单占位、链接/按钮点击、页面跳转、下载 |
 | 电源 | ACPI `_S5_` 解析实现真实软关机，ACPI reset 重启，QEMU/Bochs 端口回退 |
 
@@ -175,12 +178,12 @@ WCT OS 2.0 同时提供 GUI 终端（`terminal_gui.h`）、全屏原生终端（
 - 窗口缩放时重排行列并保留已有内容；
 - 支持中英文输入法（`Ctrl+Space` 切换）。
 
-### 命令列表（65 条）
+### 命令列表（66 条）
 
 ```text
 help clear echo banner ver neofetch about date time uptime hw mem cpu font
 ls cd pwd cat write new touch cp rm mkdir edit nano run
-theme calc history log ps pid kill pkg api apps
+theme calc history log ps pid kill pkg app api apps
 whoami id users passwd rename lock logout sudo su uname gui desk exit
 beep sleep rand ping ifconfig dhcp dns http wget
 mpy ring3 linux native lxrun reboot poweroff
@@ -196,6 +199,11 @@ nano hello.txt
 mpy
 mpy hello.py
 mpy -c "print(1+2)"
+app search
+app install hello
+app run hello
+app list
+app update
 ring3 20
 ping baidu.com
 http http://example.com
@@ -210,6 +218,40 @@ poweroff
 - 快捷键：`^S`/F2 保存、`^O` 另存为、`^X` 退出（未保存时 Y/N/C 确认）、`^G`/F1 帮助、`^K`/`^U` 剪切/粘贴行、`^W` 循环搜索、`^C` 取消。
 - 支持 UTF-8 中文、按字符移动光标、上下行按视觉列对齐；保存后自动同步到 FAT32 `/WCTUSER`。
 - 支持属主权限检查：root 属主的 `readme.txt` 等文件普通用户只读。
+
+## WCT 应用商店与 .wctapp 架构
+
+WCT OS 2.0 内置自研应用下载系统：独立应用仓库 **WCT-OS-Apps**（<https://github.com/aqtwWCT95/WCT-OS-Apps>，商店页 <https://aqtwWCT95.github.io/WCT-OS-Apps/>）提供应用目录 `index.wct` 与 `packages/*.wctapp` 包，内核通过 `app` 命令在线下载、校验、安装并在窗口内运行。
+
+### app 命令
+
+- `app search [关键词]`：读取在线 `index.wct` 并列出应用；
+- `app install <id|http://...>`：从应用源下载 `packages/<id>.wctapp`（或直接给 HTTP URL），校验索引中的字节数与 FNV-1a 后写入 `/apps/<id>.wctapp`；
+- `app list` / `app info <id>`：查看已安装应用、元数据、大小与校验值；
+- `app run <id>`：在 WCT App Runtime v1 窗口运行应用；桌面 / 文件管理器中双击 `.wctapp` 也可启动；
+- `app update`：按在线索引更新全部已安装应用；
+- `app remove <id>`：卸载；
+- `app source [url|default]`：查看或设置应用源（仅 HTTP，可指向任意局域网/自有 HTTP 镜像），恢复默认用 `app source default`。
+
+已安装应用和 `source.txt` 位于 RAMFS `/apps/`，随 `store_poll()` 同步到 FAT32 `/WCTUSER`，重启后保留。
+
+### 自研 .wctapp 包格式
+
+`.wctapp` 是 UTF-8 纯文本，由 `WCTAPP 1` 元数据（`id/name/version/author/desc/icon/color/bg` 的 `key=value` 行）、`---` 分隔行与 **WCT App Script v1** 脚本组成。索引 `index.wct` 以 `WCTSTORE1` 开头，每行格式：
+
+```text
+app|id|name|version|author|desc|file|size|fnv|icon|color|tag
+```
+
+WCT App Script v1 是声明式绘图指令 + 轻量整数 VM：`clear/text/heading/rect/circle/line/bar/button`、变量赋值与四则表达式、`if expr op expr goto label`、`goto`、`wait`、`exit`；文本支持 `{var}`、`{time}`、`{date}`、`{user}`、`{app}`，内置 `width/height/key/clickx/clicky/sec/min/hour/day/month/year/uptime`；`wait` 接收点击、按键、窗口缩放/拖动与每秒 `EV_TICK`。
+
+示例应用：`hello`（Hello WCT）、`counter`（计数器）、`colorlab`（配色实验室）、`clock`（桌面时钟，每秒刷新）、`calc`（迷你计算器）。
+
+内核实现：`kernel/wctmeta.h`（元数据/FNV）、`kernel/appstore.h`（HTTP 下载与 `app` 命令）、`kernel/wctapp.h`（WCT App Runtime 1 窗口宿主与脚本解释器）、`wm.h`（`APP_WCTAPP` 窗口、菜单与 `EV_TICK`）、`ramfs.h`（`.wctapp` 识别）。
+
+### 应用源说明
+
+当前网络栈为纯 HTTP，不能直接访问 GitHub Pages 的 HTTPS。默认应用源使用纯 HTTP 的 GitHub raw 镜像 `http://raw.githack.com/aqtwWCT95/WCT-OS-Apps/main/`，失败时回退到 `http://api.allorigins.win/raw?url=https%3A%2F%2FaqtwWCT95.github.io%2FWCT-OS-Apps%2F`。如网络受限，可把仓库部署到任意 HTTP 服务器（本地测试可用 `python tools/appserver.py 8080`，QEMU 内 `app source http://10.0.2.2:8080/`）。
 
 ## 多用户系统
 
@@ -329,6 +371,7 @@ wctos-multicolor-lcs/
 │  ├─ pci.h / usb.h / disk.h / fat32.h / store.h
 │  ├─ net.h / net_tcp.h / browser.h
 │  ├─ apps.h / games.h / paint.h / terminal_gui.h / gterm.h / shell.h / nano.h
+│  ├─ wctmeta.h / appstore.h / wctapp.h  （.wctapp 元数据、应用商店与 WCT App Runtime）
 │  ├─ ime.h / pinyin.h / power.h / ring3.h / uprog.S / lxabi.h
 │  ├─ mp/                  # MicroPython 移植层（Makefile、mpconfigport.h 等）
 │  ├─ linker-pe.ld / linker.ld

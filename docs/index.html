@@ -377,6 +377,7 @@ footer{border-top:1px solid var(--line);padding:30px 0 40px;margin-top:20px}
       <a href="#features">核心特性</a>
       <a href="#gallery">系统截图</a>
       <a href="#apps">内置应用</a>
+      <a href="#store">应用商店</a>
       <a href="#terminal">终端与构建</a>
       <a href="#architecture">架构</a>
       <a href="#limits">限制</a>
@@ -412,7 +413,8 @@ footer{border-top:1px solid var(--line);padding:30px 0 40px;margin-top:20px}
           <span class="pill"><span>●</span> AGPLv3 开源</span>
           <span class="pill">6 档分辨率</span>
           <span class="pill">11 套主题</span>
-          <span class="pill">65 条终端命令</span>
+          <span class="pill">66 条终端命令</span>
+          <span class="pill">.wctapp 应用商店</span>
           <span class="pill">内嵌 MicroPython</span>
         </div>
       </div>
@@ -436,8 +438,8 @@ footer{border-top:1px solid var(--line);padding:30px 0 40px;margin-top:20px}
 
     <div class="stats reveal" aria-label="项目数据">
       <div class="stat"><b>6</b><span>可选分辨率</span></div>
-      <div class="stat"><b>13</b><span>内置应用</span></div>
-      <div class="stat"><b>65</b><span>终端命令</span></div>
+      <div class="stat"><b>14</b><span>内置应用</span></div>
+      <div class="stat"><b>66</b><span>终端命令</span></div>
       <div class="stat"><b>8</b><span>多用户账户</span></div>
       <div class="stat"><b>v1.23</b><span>内嵌 MicroPython</span></div>
     </div>
@@ -474,8 +476,8 @@ footer{border-top:1px solid var(--line);padding:30px 0 40px;margin-top:20px}
       <article class="card reveal">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></div>
         <h3>网络与浏览器</h3>
-        <p>自研以太网、ARP、IPv4、ICMP、DHCP、DNS、TCP/UDP 与 HTTP 客户端；浏览器支持 HTML/CSS 子集渲染、链接跳转与下载。</p>
-        <div class="tags"><span class="tag">HTTP</span><span class="tag">DOM/CSS</span><span class="tag">DHCP</span></div>
+        <p>自研以太网、ARP、IPv4、ICMP、DHCP、DNS、TCP/UDP 与 HTTP 客户端；浏览器支持 HTML/CSS 子集渲染、链接跳转与下载；内置应用商店可在线下载 <code>.wctapp</code> 应用包。</p>
+        <div class="tags"><span class="tag">HTTP</span><span class="tag">DOM/CSS</span><span class="tag">App Store</span></div>
       </article>
       <article class="card reveal">
         <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
@@ -525,8 +527,8 @@ footer{border-top:1px solid var(--line);padding:30px 0 40px;margin-top:20px}
   <div class="container">
     <div class="section-head reveal">
       <p class="eyebrow">Applications</p>
-      <h2>13 个内置应用，覆盖日常使用</h2>
-      <p class="section-desc">所有应用均为原生代码实现，随系统镜像离线提供，不依赖外部运行时。</p>
+      <h2>14 个内置应用 + 可下载应用商店，覆盖日常使用</h2>
+      <p class="section-desc">内置应用均为原生代码实现，随系统镜像离线提供；此外内置 WCT App Runtime v1，可在线下载自研 <code>.wctapp</code> 应用包。</p>
     </div>
     <div class="apps-layout">
       <div class="reveal">
@@ -544,6 +546,7 @@ footer{border-top:1px solid var(--line);padding:30px 0 40px;margin-top:20px}
           <span class="app-chip"><i></i>游戏</span>
           <span class="app-chip"><i></i>画图</span>
           <span class="app-chip"><i></i>浏览器</span>
+          <span class="app-chip"><i></i>WCT 应用</span>
         </div>
         <div class="card" style="margin-top:18px">
           <h3>中文输入法与抗锯齿字体</h3>
@@ -567,18 +570,76 @@ footer{border-top:1px solid var(--line);padding:30px 0 40px;margin-top:20px}
           <p>贪吃蛇、2048、扫雷（首次点击安全、右键插旗），支持键盘与鼠标操作。</p>
           <div class="mini">Snake · 2048 · Minesweeper</div>
         </div>
+      <div class="card">
+          <h3>WCT 应用商店</h3>
+          <p>自研 <code>.wctapp</code> 应用包格式与 WCT App Runtime v1：<code>app install/search/run/update/remove/source</code>，大小 + FNV-1a 校验，应用存于 <code>/apps</code> 并同步到 FAT32。</p>
+          <div class="mini">app install hello → app run hello</div>
+        </div>
       </div>
     </div>
   </div>
 </section>
 
-<!-- ===== Terminal & Build ===== -->
+<!-- ===== App Store ===== -->
+<section id="store">
+  <div class="container">
+    <div class="section-head reveal">
+      <p class="eyebrow">WCT App Store</p>
+      <h2>自研架构应用下载系统</h2>
+      <p class="section-desc">独立应用仓库 <a href="https://github.com/aqtwWCT95/WCT-OS-Apps" target="_blank" rel="noopener">WCT-OS-Apps</a> 与商店页 <a href="https://aqtwWCT95.github.io/WCT-OS-Apps/" target="_blank" rel="noopener">aqtwWCT95.github.io/WCT-OS-Apps</a>：<code>.wctapp</code> 包 = WCTAPP 1 元数据 + <code>---</code> + WCT App Script v1 脚本，由内核的 WCT App Runtime v1 在窗口内解释执行。</p>
+    </div>
+    <div class="apps-layout">
+      <div class="reveal">
+        <div class="term">
+          <div class="term-top"><i></i><i></i><i></i><span>wct-os@user:~ — 应用商店</span></div>
+          <div class="term-body"><span class="p">wct-os@user:~$</span> <span class="c">app search</span>
+WCT 应用目录 (5 个应用)
+  hello Hello WCT v1.0.0  [入门]  733 B
+  counter 计数器 v1.0.0  [工具]  817 B
+  colorlab 配色实验室 v1.0.0  [设计]  2314 B
+  clock 桌面时钟 v1.0.0  [工具]  538 B
+  calc 迷你计算器 v1.0.0  [工具]  2104 B
+
+<span class="p">wct-os@user:~$</span> <span class="c">app install hello</span>
+app: 正在下载 Hello WCT v1.0.0 (733 字节)...
+app: 已安装 Hello WCT (hello v1.0.0) — 733 字节，FNV-1a ffbca036 [网络下载]
+     位置: /apps/hello.wctapp   启动: app run hello
+
+<span class="p">wct-os@user:~$</span> <span class="c">app run hello</span>
+app: 正在启动 Hello WCT v1.0.0 ...</div>
+        </div>
+      </div>
+      <div class="bento reveal">
+        <div class="card">
+          <h3>app 命令族</h3>
+          <p><code>app install &lt;id|http://...&gt;</code> · <code>app search [关键词]</code> · <code>app list</code> · <code>app info &lt;id&gt;</code> · <code>app run &lt;id&gt;</code> · <code>app update</code> · <code>app remove &lt;id&gt;</code> · <code>app source [url|default]</code></p>
+          <div class="tags"><span class="tag">HTTP 下载</span><span class="tag">FNV-1a 校验</span><span class="tag">FAT32 持久化</span></div>
+        </div>
+        <div class="card">
+          <h3>WCT App Script v1</h3>
+          <p>行式声明绘图 + 轻量整数 VM：<code>clear/text/heading/rect/circle/line/bar/button</code>，变量与四则表达式、<code>if ... goto</code>、<code>wait/exit</code>；支持 <code>{time}</code>、<code>{date}</code>、<code>{var}</code> 与每秒 <code>EV_TICK</code> 刷新。</p>
+          <div class="tags"><span class="tag">自研包格式</span><span class="tag">可审计纯文本</span><span class="tag">窗口宿主</span></div>
+        </div>
+        <div class="card">
+          <h3>应用源与镜像</h3>
+          <p>当前网络栈为纯 HTTP，默认使用纯 HTTP GitHub raw 镜像并带回退；也可把仓库放到局域网 HTTP 服务，用 <code>app source http://host:8080/</code> 切换，<code>app source default</code> 恢复默认。</p>
+          <div class="tags"><span class="tag">raw.githack 镜像</span><span class="tag">HTTP 网关回退</span><span class="tag">HTTP URL 直装</span></div>
+        </div>
+        <div class="card">
+          <h3>应用仓库与商店页</h3>
+          <p>包文件位于 <code>packages/*.wctapp</code>，索引 <code>index.wct</code> 记录大小与 FNV-1a；双击桌面/文件中的 <code>.wctapp</code> 也可启动；仓库采用 AGPLv3。</p>
+          <div class="tags"><span class="tag">WCT-OS-Apps</span><span class="tag">AGPLv3</span><span class="tag">独立仓库</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 <section id="terminal">
   <div class="container">
     <div class="section-head reveal">
       <p class="eyebrow">Terminal &amp; Build</p>
-      <h2>终端、MicroPython 与一键构建</h2>
-      <p class="section-desc">WCT sh 提供 65 条命令、Tab 补全、历史、行内建议与块状光标；nano 风格编辑器取代旧 edit 命令。构建脚本可生成完整可启动 U 盘镜像。</p>
+      <h2>终端、MicroPython 与应用商店</h2>
+      <p class="section-desc">WCT sh 提供 66 条命令、Tab 补全、历史、行内建议与块状光标；nano 风格编辑器取代旧 edit 命令；<code>app</code> 命令在线下载并管理 <code>.wctapp</code> 应用。构建脚本可生成完整可启动 U 盘镜像。</p>
     </div>
     <div class="terminal-wrap">
       <div class="term reveal">
@@ -602,7 +663,13 @@ Hello from RING 3!
 CPL3 preemptive switch: 20 ticks ✓
 
 <span class="p">wct-os@user:~$</span> <span class="c">nano hello.txt</span>
-<span class="m">^S 保存  ^O 另存为  ^X 退出  ^W 搜索</span></div>
+<span class="m">^S 保存  ^O 另存为  ^X 退出  ^W 搜索</span>
+
+<span class="p">wct-os@user:~$</span> <span class="c">app install calc</span>
+app: 已安装 迷你计算器 (calc v1.0.0) — 2104 字节，FNV-1a e6729b23 [网络下载]
+
+<span class="p">wct-os@user:~$</span> <span class="c">app run calc</span>
+app: 正在启动 迷你计算器 v1.0.0 ...</div>
       </div>
       <div class="build-panel reveal">
         <div class="tabs" role="tablist" aria-label="构建步骤">
@@ -613,7 +680,7 @@ CPL3 preemptive switch: 20 ticks ✓
         <div class="code-box" id="codeBox"><button class="copy-btn" id="copyBtn" type="button">复制</button><span id="codeText">powershell -NoProfile -ExecutionPolicy Bypass -File .\build-kernel.ps1</span></div>
         <p class="build-note">需要 MinGW-w64（gcc/ld/objcopy）、Python 3、Git Bash 与 GRUB x86-64-EFI 工具。默认生成 128 MiB 镜像，写入 U 盘后即可在 UEFI 实体机启动。</p>
         <div class="cmd-chips" aria-label="终端命令">
-          <span class="cmd-chip">help</span><span class="cmd-chip">ls</span><span class="cmd-chip">nano</span><span class="cmd-chip">mpy</span><span class="cmd-chip">ring3</span><span class="cmd-chip">ping</span><span class="cmd-chip">http</span><span class="cmd-chip">wget</span><span class="cmd-chip">sudo</span><span class="cmd-chip">poweroff</span>
+          <span class="cmd-chip">help</span><span class="cmd-chip">ls</span><span class="cmd-chip">nano</span><span class="cmd-chip">mpy</span><span class="cmd-chip">ring3</span><span class="cmd-chip">ping</span><span class="cmd-chip">http</span><span class="cmd-chip">wget</span><span class="cmd-chip">app</span><span class="cmd-chip">sudo</span><span class="cmd-chip">poweroff</span>
         </div>
       </div>
     </div>
@@ -637,7 +704,7 @@ CPL3 preemptive switch: 20 ticks ✓
       <span class="arch-arrow">→</span>
       <div class="arch-node"><b>驱动与服务</b><span>PCI · USB · FAT32 · TCP/IP</span></div>
       <span class="arch-arrow">→</span>
-      <div class="arch-node"><b>桌面与应用</b><span>WM · 浏览器 · mpy</span></div>
+      <div class="arch-node"><b>桌面与应用</b><span>WM · 浏览器 · mpy · .wctapp</span></div>
     </div>
     <div class="arch-grid">
       <div class="arch-card reveal"><b>boot.S / kernel.c</b><span>引导、页表、GDT/IDT/TSS、帧缓冲与主循环</span></div>
@@ -662,7 +729,7 @@ CPL3 preemptive switch: 20 ticks ✓
     </div>
     <div class="limits">
       <div class="limit-item reveal"><span class="li-ico">!</span><div><b>WiFi / RTL8192FU 尚未实现</b><span>当前仅支持有线 PCI 与 USB 网卡，暂无 802.11 与 WPA。</span></div></div>
-      <div class="limit-item reveal"><span class="li-ico">!</span><div><b>HTTPS / TLS 尚未实现</b><span>浏览器、http 与 wget 仅支持 HTTP 明文请求。</span></div></div>
+      <div class="limit-item reveal"><span class="li-ico">!</span><div><b>HTTPS / TLS 尚未实现</b><span>浏览器、http、wget 与 app 应用商店仅支持 HTTP 明文请求；默认应用源使用纯 HTTP 镜像与网关回退，也可切换到局域网 HTTP 镜像。</span></div></div>
       <div class="limit-item reveal"><span class="li-ico">!</span><div><b>浏览器不支持 JavaScript</b><span>支持 HTML/CSS 子集，不支持完整 flex/grid/position 与音视频。</span></div></div>
       <div class="limit-item reveal"><span class="li-ico">!</span><div><b>仅支持 UEFI 启动</b><span>需关闭 Secure Boot；无 Legacy BIOS 引导与 NVMe 驱动。</span></div></div>
       <div class="limit-item reveal"><span class="li-ico">!</span><div><b>GUI 应用运行于 ring0 协程</b><span>Ring3 抢占调度目前用于独立用户进程子系统。</span></div></div>
@@ -705,6 +772,8 @@ CPL3 preemptive switch: 20 ticks ✓
       <a href="https://github.com/aqtwWCT95/WCT-OS-2.0" target="_blank" rel="noopener">GitHub 仓库</a>
       <a href="https://github.com/aqtwWCT95/WCT-OS-2.0/blob/main/README.md" target="_blank" rel="noopener">README</a>
       <a href="https://github.com/aqtwWCT95/WCT-OS-2.0/blob/main/docs/DEVELOPER.md" target="_blank" rel="noopener">开发手册</a>
+      <a href="https://aqtwWCT95.github.io/WCT-OS-Apps/" target="_blank" rel="noopener">应用商店</a>
+      <a href="https://github.com/aqtwWCT95/WCT-OS-Apps" target="_blank" rel="noopener">应用仓库</a>
       <a href="https://github.com/aqtwWCT95/WCT-OS-2.0/blob/main/LICENSE" target="_blank" rel="noopener">AGPLv3 许可证</a>
     </div>
   </div>

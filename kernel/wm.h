@@ -11,10 +11,11 @@
 #define WM_POOL_WORDS (4 * 1024 * 1024)   /* 16 MiB window-canvas pool (fits a maximized 1080p window + other apps) */
 #define WM_KEY 0x00FF00FEu                 /* transparent key colour in window canvases */
 
-enum { APP_TERMINAL = 0, APP_FILES, APP_EDITOR, APP_CALC, APP_THEMES, APP_MONITOR, APP_CLOCK, APP_SYSTEM, APP_SETTINGS, APP_HELP, APP_GAMES, APP_PAINT, APP_BROWSER, APP_COUNT };
+enum { APP_TERMINAL = 0, APP_FILES, APP_EDITOR, APP_CALC, APP_THEMES, APP_MONITOR, APP_CLOCK, APP_SYSTEM, APP_SETTINGS, APP_HELP, APP_GAMES, APP_PAINT, APP_BROWSER, APP_WCTAPP, APP_COUNT };
 static void app_games(void);
 static void app_paint(void);
 static void app_browser(void);
+static void app_wctapp(int fi);
 
 typedef struct {
     const char *title;
@@ -24,7 +25,7 @@ typedef struct {
 } WmApp;
 
 static void wm_ent_terminal(int a) { (void)a; app_terminal(); }
-static void wm_ent_files(int a) { if (ramfs_is_bmp(a)) { app_bmp_view(a); return; } if (a >= 0 && a < ramfs_n) { if (ramfs[a].is_dir) app_files_at(a); else app_files_view(a); } else app_files(); }
+static void wm_ent_files(int a) { if (ramfs_is_bmp(a)) { app_bmp_view(a); return; } if (ramfs_is_wctapp(a)) { pending_app_run = a; return; } if (a >= 0 && a < ramfs_n) { if (ramfs[a].is_dir) app_files_at(a); else app_files_view(a); } else app_files(); }
 static void wm_ent_editor(int a) { if (a >= 0 && a < ramfs_n && !ramfs[a].is_dir) app_editor_file(a); else app_editor(); }
 static void wm_ent_calc(int a) { (void)a; app_calc(); }
 static void wm_ent_themes(int a) { (void)a; app_themes(); }
@@ -36,6 +37,7 @@ static void wm_ent_help(int a) { (void)a; app_help(); }
 static void wm_ent_games(int a) { (void)a; app_games(); }
 static void wm_ent_paint(int a) { if (ramfs_is_bmp(a)) app_bmp_view(a); else app_paint(); }
 static void wm_ent_browser(int a) { (void)a; app_browser(); }
+static void wm_ent_wctapp(int a) { if (ramfs_is_wctapp(a)) app_wctapp(a); else if (a >= 0 && a < ramfs_n) app_wctapp(a); }
 
 static const WmApp wm_apps[APP_COUNT] = {
     { "终端",   900, 580, 62,  92,  96, 1, "GUI 终端窗口 (wctsh)",          "terminal", wm_ent_terminal },
@@ -51,6 +53,7 @@ static const WmApp wm_apps[APP_COUNT] = {
     { "游戏",   760, 600, 118,  64, 92, 0, "经典小游戏 (贪吃蛇/2048/扫雷)",   "games",    wm_ent_games },
     { "画图",   900, 640, 108,  52, 72, 0, "画图 (鼠标绘制/保存图片/缩放)",     "paint",    wm_ent_paint },
     { "浏览器", 1000, 660, 38, 22, 96, 1, "WCT Web 浏览器 (HTTP/网页)",        "browser",  wm_ent_browser },
+    { "WCT 应用", 780, 570, 118, 108, 64, 0, "WCT App Runtime v1 (.wctapp)",   "wctapp",   wm_ent_wctapp },
 };
 
 /* ---- window canvas pool ---- */
@@ -373,6 +376,7 @@ static int wm_min_w(int app) {
     case APP_GAMES:    return 620;
     case APP_PAINT:    return 660;
     case APP_BROWSER:  return 680;
+    case APP_WCTAPP:   return 440;
     }
     return 320;
 }
@@ -391,6 +395,7 @@ static int wm_min_h(int app) {
     case APP_GAMES:    return 500;
     case APP_PAINT:    return 500;
     case APP_BROWSER:  return 420;
+    case APP_WCTAPP:   return 320;
     }
     return 280;
 }
@@ -977,7 +982,7 @@ static void wm_tick(void) {
         store_poll();                      /* persist files / accounts / theme / icon positions */
         if (wm_focus >= 0) {
             Win *cw = &wm_wins[wm_focus];
-            if (cw->used && cw->alive && (cw->app == APP_CLOCK || cw->app == APP_GAMES) && !cw->minimized && cw->waiting) {
+            if (cw->used && cw->alive && (cw->app == APP_CLOCK || cw->app == APP_GAMES || cw->app == APP_WCTAPP) && !cw->minimized && cw->waiting) {
                 wm_resume(wm_focus, EV_TICK);
                 if (wm_wins[wm_focus].used) wm_repaint_win(wm_focus);
                 else wm_repaint_all();
@@ -1026,7 +1031,7 @@ static void wm_open_icon(int hit) {
     } else {
         int fs[RAMFS_MAX]; int nfs = desk_fs_list(fs);
         int idx = hit - N_ICONS;
-        if (idx >= 0 && idx < nfs) wm_open(ramfs_is_bmp(fs[idx]) ? APP_PAINT : APP_FILES, fs[idx]);
+        if (idx >= 0 && idx < nfs) wm_open(ramfs_is_bmp(fs[idx]) ? APP_PAINT : (ramfs_is_wctapp(fs[idx]) ? APP_WCTAPP : APP_FILES), fs[idx]);
     }
 }
 static void wm_click(int mx, int my) {

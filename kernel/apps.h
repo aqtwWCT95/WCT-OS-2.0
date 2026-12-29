@@ -125,7 +125,7 @@ static void app_files_run(int start_dir, int start_view) {
                     sel = r;
                     if (back && r == 0) { cdir = ramfs[cdir].parent; if (cdir < 0) cdir = 0; sel = 0; break; }
                     int e = list[r - back];
-                    if (ramfs[e].is_dir) { cdir = e; sel = 0; } else if (ramfs_is_bmp(e)) { app_bmp_view(e); } else view = e;
+                    if (ramfs[e].is_dir) { cdir = e; sel = 0; } else if (ramfs_is_bmp(e)) { app_bmp_view(e); } else if (ramfs_is_wctapp(e)) { pending_app_run = e; done = 1; break; } else view = e;
                     break;
                 }
             }
@@ -143,7 +143,7 @@ static void app_files_run(int start_dir, int start_view) {
             if (sel < total) {
                 if (back && sel == 0) { cdir = ramfs[cdir].parent; if (cdir < 0) cdir = 0; sel = 0; continue; }
                 int e = list[sel - back];
-                if (ramfs[e].is_dir) { cdir = e; sel = 0; } else if (ramfs_is_bmp(e)) { app_bmp_view(e); } else view = e;
+                if (ramfs[e].is_dir) { cdir = e; sel = 0; } else if (ramfs_is_bmp(e)) { app_bmp_view(e); } else if (ramfs_is_wctapp(e)) { pending_app_run = e; done = 1; break; } else view = e;
             }
         }
     }

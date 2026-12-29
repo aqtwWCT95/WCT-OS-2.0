@@ -24,6 +24,21 @@ static int ramfs_is_bmp_name(const char *nm) {
     const char *e = nm + n - 4;
     return e[0] == '.' && (e[1] == 'b' || e[1] == 'B') && (e[2] == 'm' || e[2] == 'M') && (e[3] == 'p' || e[3] == 'P');
 }
+static int ramfs_is_wctapp_name(const char *nm) {
+    int n = 0; while (nm[n]) n++;
+    if (n < 7) return 0;
+    const char *e = nm + n - 7;
+    const char *x = ".wctapp";
+    for (int i = 0; i < 7; i++) {
+        char c = e[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != x[i]) return 0;
+    }
+    return 1;
+}
+static int ramfs_is_wctapp(int i) {
+    return i >= 0 && i < ramfs_n && !ramfs[i].is_dir && ramfs_is_wctapp_name(ramfs[i].name);
+}
 static int ramfs_is_bmp(int i) {
     return i > 0 && i < ramfs_n && !ramfs[i].is_dir && ramfs_is_bmp_name(ramfs[i].name);
 }

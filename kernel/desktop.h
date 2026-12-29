@@ -246,6 +246,7 @@ static void draw_desktop(void) {
 }
 
 #include "wm.h"
+#include "wctapp.h"
 #include "games.h"
 #include "paint.h"
 #include "browser.h"
@@ -352,6 +353,13 @@ static int desktop_loop(void) {
             proc_set(dp, "运行中");
             continue;
         }
+        if (pending_app_run >= 0) {
+            int fi = pending_app_run; pending_app_run = -1;
+            proc_set(dp, "活动");
+            wm_open(APP_WCTAPP, fi);
+            proc_set(dp, "运行中");
+            continue;
+        }
         input_poll();
         wm_tick();
         if (ime_dirty) { ime_dirty = 0; wm_repaint_ime(); }
@@ -362,7 +370,7 @@ static int desktop_loop(void) {
                 int was_app = wm_wins[fs].app;
                 if (was_app == APP_TERMINAL) { wm_blink_on = 1; wm_blink_sec = wm_tick_sec; }
                 wm_resume(fs, c);
-                if (pending_edit_fi >= 0 || mode_request) continue;
+                if (pending_edit_fi >= 0 || pending_app_run >= 0 || mode_request) continue;
                 if (wm_wins[fs].used) {
                     if (cur_theme != wm_last_theme) { wm_repaint_all(); }
                     else wm_repaint_win(fs);

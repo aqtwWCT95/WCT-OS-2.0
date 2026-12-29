@@ -53,7 +53,8 @@ UEFI 固件
 | `net.h`、`net_tcp.h` | 网卡驱动与以太网/ARP/IPv4/ICMP/DHCP/DNS/UDP/TCP/HTTP |
 | `browser.h` | HTML DOM 解析、CSS 解析与选择器匹配、布局、绘制、点击命中、下载、浏览器 App |
 | `apps.h`、`games.h`、`paint.h` | 应用集合、贪吃蛇/2048/扫雷、画图与 BMP 导出/BMP 查看器 |
-| `terminal_gui.h`、`gterm.h`、`shell.h` | GUI 终端、字符网格终端仿真器、wctsh 65 条命令与命令表 |
+| `wctmeta.h`、`appstore.h`、`wctapp.h` | 自研 `.wctapp` 元数据/FNV 校验、HTTP 应用商店（`app` 命令）、WCT App Runtime v1 窗口宿主与脚本解释器 |
+| `terminal_gui.h`、`gterm.h`、`shell.h` | GUI 终端、字符网格终端仿真器、wctsh 66 条命令与命令表 |
 | `nano.h` | 全屏 nano 风格编辑器（`edit`/`nano`） |
 | `ime.h`、`pinyin.h` | 中英文输入法状态机、拼音音节表与候选字库 |
 | `power.h` | ACPI RSDP→FADT→DSDT `_S5_` 解析、软关机与重启 |
@@ -220,11 +221,49 @@ UEFI 固件
 ## 12. 终端、nano 与 Shell
 
 - `gterm.h` 维护字符网格（约 128×40）、光标、滚动、闪烁；窗口缩放 `gt_resize()` 按新行列重排并保留内容。
-- `shell.h` 包含 `cmd_table`（65 条）与命令分发；解析器支持引号、路径展开（相对 RAMFS 当前目录）、Tab 补全（命令/路径/主题名）、历史、行内建议（首词匹配）。
+- `shell.h` 包含 `cmd_table`（66 条）与命令分发；解析器支持引号、路径展开（相对 RAMFS 当前目录）、Tab 补全（命令/路径/主题名）、历史、行内建议（首词匹配）。
 - 新增命令：在 `cmd_table` 增加描述，并在命令分发链中实现处理；涉及文件修改需调用 `store_poll()`；涉及硬件/网络需处理无设备降级提示。
 - `nano.h` 支持在 GUI 终端与原生 framebuffer 终端中全屏编辑：头/正文/状态栏、水平滚动、UTF-8 字符移动、`^S/^O/^X/^G/^K/^U/^W`，保存后调用 `store_poll()`。
 - `terminal_gui.h`：Ubuntu 风格 GUI 终端，动态标题 `wct-os@用户: 路径 - WCT 终端`；`native` 进入全屏原生终端，`desk`/`gui` 返回桌面。
 - 控制台持久化入口：`store_poll()` 检测 RAMFS 哈希/设置变化，写入 FAT32 与 `WCTSTORE`。
+
+## 12.1 WCT 应用商店与 .wctapp 架构
+
+WCT OS 2.0 的应用下载系统由独立仓库 **WCT-OS-Apps**（<https://github.com/aqtwWCT95/WCT-OS-Apps>，商店页 <https://aqtwWCT95.github.io/WCT-OS-Apps/>）和内核三个模块组成：
+
+- `kernel/wctmeta.h`：`WctMeta` 元数据结构、`wct_parse_meta()` 解析 `WCTAPP 1` 头与 `key=value` 行，`wct_fnv1a()` 计算 32 位 FNV-1a 校验。
+- `kernel/appstore.h`：实现 `cmd_app()` 及 `app search/install/list/info/run/remove/update/source`；下载走 `net_http_get()`（仅 HTTP），索引格式为 `WCTSTORE1` + `app|id|name|version|author|desc|file|size|fnv|icon|color|tag` 行；包写入 RAMFS `/apps/<id>.wctapp`，随 `store_poll()` 落盘到 FAT32 `/WCTUSER/apps/`。`source.txt` 保存自定义 HTTP 应用源；未设置时默认 `http://raw.githack.com/aqtwWCT95/WCT-OS-Apps/main/` 并回退 `http://api.allorigins.win/raw?url=...`（因为网络栈没有 TLS）。
+- `kernel/wctapp.h`：`app_wctapp(fi)` 在窗口协程中运行 `.wctapp`，由 `WmApp` 的 `APP_WCTAPP` 宿主调度；解释 WCT App Script v1（`clear/text/heading/rect/circle/line/bar/button/变量赋值/if goto/goto/wait/exit`）。`wait` 接收 `EV_CLICK`、按键、`EV_DRAG/EV_RESIZE` 与每秒 `EV_TICK`（`wm_tick()` 对 `APP_WCTAPP` 发送）；`g_text_big()` 已支持 UTF-8 中文缩放标题。
+- `wm.h` / `apps.h` / `desktop.h`：桌面图标、文件管理器、Dock 固定项打开 `.wctapp` 时走 `APP_WCTAPP`；`app run` 设置 `pending_app_run`，桌面循环顶部消费后 `wm_open(APP_WCTAPP, fi)`。
+- `kernel/ramfs.h` 提供 `ramfs_is_wctapp_name()` / `ramfs_is_wctapp()`。
+
+### 自定义 .wctapp 包
+
+```text
+WCTAPP 1
+id=myapp
+name=我的应用
+version=1.0.0
+author=aqtwWCT95
+desc=示例
+icon=M
+color=38BDF8
+bg=0B1220
+---
+count = 0
+draw:
+clear 0B1220
+heading 28 24 "我的应用" 7DD3FC 2
+button 28 100 180 44 "点我 +1" inc accent
+text 28 170 "计数: {count}" FBBF24
+wait
+goto draw
+inc:
+count += 1
+goto draw
+```
+
+在 `WCT-OS-Apps` 仓库添加 `packages/<id>.wctapp`，并在 `index.wct` 填写实际字节数与 FNV-1a 即可；本地测试可用 `python tools/appserver.py 8080` 启动 HTTP 镜像，在 WCT OS 终端执行 `app source http://10.0.2.2:8080/`（QEMU 用户网络）或 `http://<宿主机IP>:8080/`（实体机局域网）。
 
 ## 13. 构建系统
 
@@ -320,6 +359,12 @@ python tools\mousetest.py text:http://10.0.2.2:8000/ key:ret
 - 新 CSS 属性：在 `BrStyle` 添加字段，`br_parse_css`/`br_compute_styles` 赋值，布局/绘制读取；注意未初始化字段（`memset` 清零）；
 - 新控件/交互：绘制时登记 `BrHit`，点击分派处理链接/按钮/下载；保持祖先回溯在 root 停止，避免无限循环。
 
+### 14.5 发布新 .wctapp 应用到应用商店
+
+1. 在独立仓库 `WCT-OS-Apps` 的 `packages/` 新建 `<id>.wctapp`（`WCTAPP 1` 元数据 + `---` + WCT App Script v1）；
+2. 计算字节数与 FNV-1a，在 `index.wct` 追加 `app|...` 行，并更新 `index.html` 的应用卡片（可选）；
+3. 提交推送后，WCT OS 中执行 `app update` 即可更新已安装应用；若默认 HTTP 镜像缓存未刷新，可用 `app source` 切换到自建 HTTP 镜像。
+
 ## 15. 编码约束与排查建议
 
 - **单编译单元**：所有 `kernel/*.h` 被 `kernel.c` 包含，内部函数使用 `static` 防止重名；新增头文件按依赖顺序包含，避免相互循环包含。
@@ -332,7 +377,7 @@ python tools\mousetest.py text:http://10.0.2.2:8000/ key:ret
 
 ## 16. 已知限制与路线图
 
-- WiFi/RTL8192FU 及 WPA/WPA2 未实现；HTTPS/TLS 未实现。
+- WiFi/RTL8192FU 及 WPA/WPA2 未实现；HTTPS/TLS 未实现（`app` 应用商店因此使用纯 HTTP 镜像/网关回退，并支持切换任意 HTTP 源）。
 - 浏览器不支持 JavaScript、完整 CSS 布局、图片与音视频。
 - 桌面 GUI 应用运行于 ring0 协同协程，尚未迁入 Ring3 抢占式用户态；Linux ABI 兼容层仅实验性支持静态 ELF；Windows PE 兼容层未实现。
 - 无 NVMe 驱动；USB 存储未完整支持 Hub 级联；UEFI only。

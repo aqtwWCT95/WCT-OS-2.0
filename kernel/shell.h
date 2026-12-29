@@ -151,6 +151,7 @@ static const CmdDesc cmd_table[] = {
     { "su",       "[user]",           "switch user (use sudo su for root)" },
     { "uname",    "",                 "system / kernel name" },
     { "pkg",      "list|run|info|...", "package manager (scripts in ramfs)" },
+    { "app",      "install|list|run|...", "WCT app store: download/manage .wctapp apps (HTTP)" },
     { "api",      "list|call <method>", "system API: term.write, fs.ls, task.list..." },
     { "apps",     "",                 "list desktop GUI applications" },
     { "beep",     "[freq] [ms]",      "PC speaker beep (default 880Hz 120ms)" },
@@ -868,6 +869,7 @@ static void run_command(int n) {
             else kprintf("pkg: %s: not installed or permission denied\r\n", tok[2]);
         } else kputs("usage: pkg list | pkg run <name> | pkg info <name> | pkg install <file> | pkg remove <file>\r\n");
     }
+    else if (!strcmp_k(c, "app")) { cmd_app(nt, tok); }
     else if (!strcmp_k(c, "api")) {
         if (nt < 2 || !strcmp_k(tok[1], "list")) {
             kputs("  term.write <text>   write text to the console\r\n");

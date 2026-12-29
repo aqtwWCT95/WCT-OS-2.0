@@ -21,6 +21,30 @@ static void auth_field(int x, int y, int w, int h, const char *buf, int n, int m
     }
 }
 
+/* Compact login selector layout (shared by draw + hit testing). The carousel shows
+ * only the selected account and up to AUTH_VIS_SIDE avatars on each side; any further
+ * accounts are reached by scrolling (mouse wheel / arrows / dots) instead of widening
+ * the panel. */
+#define AUTH_VIS_SIDE 2
+typedef struct {
+    int stage_y, panel_x, panel_y, panel_w, panel_h, gap, vis;
+    int px0, py0, cw, ch, fx, fw, fy, fh, by0, ry0, rh0;
+} AuthLayout;
+static void auth_layout(int W, int H, AuthLayout *L) {
+    L->vis = AUTH_VIS_SIDE;
+    L->gap = 94;
+    L->panel_w = 700;
+    if (L->panel_w > W - 48) L->panel_w = W - 48;
+    L->panel_h = 172;
+    L->panel_x = W / 2 - L->panel_w / 2;
+    L->stage_y = H / 2 - 175;
+    L->panel_y = L->stage_y - 74;
+    L->px0 = W / 2 - 220; L->cw = 440; L->ch = 296;
+    L->py0 = L->panel_y + L->panel_h + 24;
+    L->fx = L->px0 + 32; L->fw = L->cw - 64; L->fy = L->py0 + 72; L->fh = 46;
+    L->by0 = L->py0 + 132; L->ry0 = L->py0 + 214; L->rh0 = 38;
+}
+
 static void auth_avatar_editor_draw(const Pal *p, int W, int H, const unsigned char *px,
                                     int sel_col, AvLayout *outL) {
     int cw = 800, ch = 620, cx = W / 2 - cw / 2, cy = H / 2 - ch / 2 - 6;
@@ -50,6 +74,7 @@ static int login_screen(void) {
     avatar_px_default(reg_px);
     ru[0] = rp[0] = rp2[0] = 0;
     ms_enabled = 1;
+    ms_wheel = 0;
     for (;;) {
         const Pal *p = pal();
         int W = (int)fb_w, H = (int)fb_h;
@@ -64,76 +89,79 @@ static int login_screen(void) {
         if (mode == 0) {
             int total = user_n + 1;             /* normal accounts + root */
             if (sel < 0 || sel >= total) sel = 0;
-            int stage_y = H / 2 - 195;
-            int gap = total > 7 ? 100 : 110;
-            int panel_x = W / 2 - 900, panel_w = 1800;
-            if (panel_x < 24) { panel_x = 24; panel_w = W - 48; }
-            int panel_y = stage_y - 120, panel_h = 290;
-            int px0 = W / 2 - 230, cw = 460, ch = 300, py0 = stage_y + 205;
-            int fx = px0 + 32, fw = cw - 64, fy = py0 + 74, fh = 46;
-            int by0 = py0 + 132, ry0 = py0 + 214, rh0 = 38;
+            AuthLayout L; auth_layout(W, H, &L);
+            int visible = L.vis * 2 + 1;
 
-            /* carousel backdrop */
-            g_round(panel_x + 12, panel_y + 14, panel_w, panel_h, 36, mixc(p->w1, 0x000000, 150));
-            g_round(panel_x - 2, panel_y - 2, panel_w + 4, panel_h + 4, 35, mixc(p->accent, p->panel, 150));
-            g_round(panel_x, panel_y, panel_w, panel_h, 33, p->panel);
-            g_round(panel_x + 14, panel_y + 22, panel_w - 28, 2, 1, mixc(p->accent, p->panel, 70));
+            /* compact carousel backdrop */
+            g_round(L.panel_x + 10, L.panel_y + 12, L.panel_w, L.panel_h, 38, mixc(p->w1, 0x000000, 150));
+            g_round(L.panel_x - 2, L.panel_y - 2, L.panel_w + 4, L.panel_h + 4, 37, mixc(p->accent, p->panel, 150));
+            g_round(L.panel_x, L.panel_y, L.panel_w, L.panel_h, 35, p->panel);
+            g_round(L.panel_x + 16, L.panel_y + 18, L.panel_w - 32, 2, 1, mixc(p->accent, p->panel, 70));
 
-            /* side avatars: farther ones first, then nearer ones; selected is drawn last and overlaps them */
-            for (int dist = total; dist >= 1; dist--) {
+            /* side avatars: only up to AUTH_VIS_SIDE each side, far to near, selected draws last */
+            for (int dist = L.vis; dist >= 1; dist--) {
                 for (int side = -1; side <= 1; side += 2) {
                     int i = sel + side * dist;
                     if (i < 0 || i >= total) continue;
                     int is_root = (i == user_n);
-                    int ax = W / 2 + side * dist * gap;
-                    int r = dist == 1 ? 48 : 40;
-                    int ay = stage_y + 16 + (dist > 1 ? 8 : 0);
-                    g_circle(ax, ay, r + 5, mixc(p->accent, p->panel, 160));
+                    int ax = W / 2 + side * dist * L.gap;
+                    int r = dist == 1 ? 32 : 26;
+                    int ay = L.stage_y + 10 + (dist > 1 ? 6 : 0);
+                    g_circle(ax, ay, r + 4, mixc(p->accent, p->panel, 160));
                     g_circle(ax, ay, r, mixc(p->panel, p->w1, 175));
-                    if (is_root) draw_avatar(AVATAR_ROOT, ax, ay, r - 11);
-                    else draw_user_avatar(i, ax, ay, r - 11);
+                    if (is_root) draw_avatar(AVATAR_ROOT, ax, ay, r - 8);
+                    else draw_user_avatar(i, ax, ay, r - 8);
                     const char *sn = is_root ? "root" : accounts[i].name;
-                    char sl[14]; int k; for (k = 0; k < 12 && sn[k]; k++) sl[k] = sn[k]; sl[k] = 0;
-                    g_text_c(ax, ay + r + 8, sl, p->dim);
+                    char sl[14]; int k; for (k = 0; k < 10 && sn[k]; k++) sl[k] = sn[k]; sl[k] = 0;
+                    g_text_c(ax, ay + r + 6, sl, p->dim);
                 }
             }
-            /* selected avatar: large front card */
+            /* selected avatar: compact foreground card */
             int is_root = (sel == user_n);
             const char *nm = is_root ? "root" : accounts[sel].name;
-            int ax = W / 2, ay = stage_y;
-            g_circle(ax, ay, 98, mixc(p->panel, p->accent, 190));
-            g_circle(ax, ay, 88, 0xFFFFFF);
-            g_circle(ax, ay, 82, p->accent);
-            g_circle(ax, ay, 76, p->panel);
-            if (is_root) draw_avatar(AVATAR_ROOT, ax, ay, 64);
-            else draw_user_avatar(sel, ax, ay, 64);
-            g_text_c(ax, stage_y + 100, nm, p->text);
-            g_text_c(ax, stage_y + 124, is_root ? "系统管理员" : "普通用户", p->dim);
+            int ax = W / 2, ay = L.stage_y;
+            g_circle(ax, ay, 58, mixc(p->panel, p->accent, 190));
+            g_circle(ax, ay, 52, 0xFFFFFF);
+            g_circle(ax, ay, 48, p->accent);
+            g_circle(ax, ay, 43, p->panel);
+            if (is_root) draw_avatar(AVATAR_ROOT, ax, ay, 35);
+            else draw_user_avatar(sel, ax, ay, 35);
+            g_text_c(ax, L.stage_y + 62, nm, p->text);
+            g_text_c(ax, L.stage_y + 80, is_root ? "系统管理员" : "普通用户", p->dim);
             if (total > 1) {
-                g_circle(W / 2 - 500, stage_y, 24, mixc(p->accent, p->panel, 150));
-                g_circle(W / 2 + 500, stage_y, 24, mixc(p->accent, p->panel, 150));
-                g_text_c(W / 2 - 502, stage_y - 8, "<", p->text);
-                g_text_c(W / 2 + 498, stage_y - 8, ">", p->text);
+                g_circle(W / 2 - 300, L.stage_y, 22, mixc(p->accent, p->panel, 150));
+                g_circle(W / 2 + 300, L.stage_y, 22, mixc(p->accent, p->panel, 150));
+                g_text_c(W / 2 - 302, L.stage_y - 8, "<", p->text);
+                g_text_c(W / 2 + 298, L.stage_y - 8, ">", p->text);
+            }
+            /* overflow indicator: scroll track under the panel when more users exist than visible */
+            if (total > visible) {
+                int tw_trk = 150, tx0 = W / 2 - tw_trk / 2, ty0 = L.panel_y + L.panel_h + 9;
+                g_round(tx0, ty0, tw_trk, 4, 2, mixc(p->accent, p->panel, 175));
+                int tw_th = tw_trk * visible / total;
+                if (tw_th < 24) tw_th = 24;
+                int tx = tx0 + (tw_trk - tw_th) * sel / (total > 1 ? total - 1 : 1);
+                g_round(tx, ty0, tw_th, 4, 2, p->accent);
             }
 
-            /* login card below the carousel */
-            g_round(px0 + 10, py0 + 12, cw, ch, 24, mixc(p->w1, 0x000000, 150));
-            g_round(px0 - 2, py0 - 2, cw + 4, ch + 4, 23, mixc(p->accent, p->panel, 150));
-            g_round(px0, py0, cw, ch, 21, p->panel);
+            /* login card below the compact carousel */
+            g_round(L.px0 + 10, L.py0 + 12, L.cw, L.ch, 24, mixc(p->w1, 0x000000, 150));
+            g_round(L.px0 - 2, L.py0 - 2, L.cw + 4, L.ch + 4, 23, mixc(p->accent, p->panel, 150));
+            g_round(L.px0, L.py0, L.cw, L.ch, 21, p->panel);
             int has_pw = is_root || accounts[sel].pass[0] != 0;
-            g_text_c(W / 2, py0 + 20, is_root ? "管理员登录" : "欢迎回来", p->text);
-            g_text_c(W / 2, py0 + 44, has_pw ? "输入密码后按 Enter 或点击登录" : "尚未设置密码，可直接登录；密码可在设置中修改", p->dim);
-            auth_field(fx, fy, fw, fh, pw, np, 1, focus == 0,
+            g_text_c(W / 2, L.py0 + 20, is_root ? "管理员登录" : "欢迎回来", p->text);
+            g_text_c(W / 2, L.py0 + 44, has_pw ? "输入密码后按 Enter 或点击登录" : "尚未设置密码，可直接登录；密码可在设置中修改", p->dim);
+            auth_field(L.fx, L.fy, L.fw, L.fh, pw, np, 1, focus == 0,
                        has_pw ? "输入密码" : "未设置密码，直接点登录", p);
-            g_round(fx, by0, fw, 46, 11, p->accent);
-            g_round_grad(fx + 2, by0 + 2, fw - 4, 42, 9, mixc(p->accent, 0xFFFFFF, 40), p->accent);
-            g_text_c(W / 2, by0 + 15, focus == 1 ? "[ 登 录 ]" : "登  录", 0xFFFFFF);
-            if (msg[0]) g_text_c(W / 2, by0 + 54, msg, msg_ok ? p->accent2 : p->warn);
+            g_round(L.fx, L.by0, L.fw, 46, 11, p->accent);
+            g_round_grad(L.fx + 2, L.by0 + 2, L.fw - 4, 42, 9, mixc(p->accent, 0xFFFFFF, 40), p->accent);
+            g_text_c(W / 2, L.by0 + 15, focus == 1 ? "[ 登 录 ]" : "登  录", 0xFFFFFF);
+            if (msg[0]) g_text_c(W / 2, L.by0 + 54, msg, msg_ok ? p->accent2 : p->warn);
             int can_reg = user_n < USER_MAX;
-            g_round(fx, ry0, fw, rh0, 10, mixc(p->accent, p->panel, 90));
-            g_round(fx + 1, ry0 + 1, fw - 2, rh0 - 2, 9, mixc(p->panel, p->w1, 150));
-            g_text_c(W / 2, ry0 + 11, can_reg ? "+ 注册新用户" : "用户数已满 (8/8)", can_reg ? p->text : p->dim);
-            g_text_c(W / 2, H - 62, "点击两侧头像或按 ← → 切换用户 | Enter 登录 | 密码仅在登录后的设置中修改",
+            g_round(L.fx, L.ry0, L.fw, L.rh0, 10, mixc(p->accent, p->panel, 90));
+            g_round(L.fx + 1, L.ry0 + 1, L.fw - 2, L.rh0 - 2, 9, mixc(p->panel, p->w1, 150));
+            g_text_c(W / 2, L.ry0 + 11, can_reg ? "+ 注册新用户" : "用户数已满 (8/8)", can_reg ? p->text : p->dim);
+            g_text_c(W / 2, H - 62, "滚轮 / 点击两侧头像或 ← → 滚动选择 | Enter 登录 | 密码仅在登录后的设置中修改",
                      p->dim);
             g_text_c(W / 2, H - 32, "WCT OS 2.0 - 多用户头像登录 - aqtwWCT95 个人开发者", p->dim);
         } else if (mode == 1) {
@@ -187,31 +215,40 @@ static int login_screen(void) {
             auth_avatar_editor_draw(p, W, H, reg_px, rsel_col, 0);
         }
 
+        ime_draw_overlay();
         mouse_show();
 
         int submit = 0, changed = 0, do_reg = 0;
         for (;;) {
             input_poll();
+            if (ime_dirty) { ime_dirty = 0; changed = 1; break; }
+            if (ms_wheel) {
+                int wz = ms_wheel; ms_wheel = 0;
+                if (mode == 0) {
+                    int total = user_n + 1;
+                    if (wz < 0) sel = (sel + 1) % total;         /* wheel down -> next/right */
+                    else sel = (sel + total - 1) % total;        /* wheel up -> previous/left */
+                    np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break;
+                }
+            }
             if (ms_click_x >= 0) {
                 int mx = ms_click_x, my = ms_click_y, mbtn = ms_click_btn; ms_click_x = -1;
                 if (!(mbtn & 1)) continue;
                 if (mode == 0) {
                     int total = user_n + 1;
-                    int stage_y = H / 2 - 195;
-                    int gap = total > 7 ? 100 : 110;
-                    int px0 = W / 2 - 230, cw = 460, py0 = stage_y + 205;
-                    int fx = px0 + 32, fw = cw - 64, fy = py0 + 74, by0 = py0 + 132;
-                    int ry0 = py0 + 214, rh0 = 38;
-                    /* click selected avatar: no-op; click side avatar: switch selection */
-                    int dxs = mx - W / 2, dys = my - stage_y;
-                    int in_sel = dxs * dxs + dys * dys <= 96 * 96;
+                    AuthLayout L; auth_layout(W, H, &L);
+                    /* click selected avatar: no-op; click compact visible side avatar: switch selection */
+                    int dxs = mx - W / 2, dys = my - L.stage_y;
+                    int in_sel = dxs * dxs + dys * dys <= 58 * 58;
                     if (!in_sel) {
-                        for (int i = 0; i < total; i++) {
-                            if (i == sel) continue;
-                            int dist = i > sel ? i - sel : sel - i;
-                            int ax = W / 2 + (i - sel) * gap;
-                            int ay = stage_y + 16 + (dist > 1 ? 8 : 0);
-                            int r = (dist == 1 ? 48 : 40) + 10;
+                        for (int d = -L.vis; d <= L.vis; d++) {
+                            if (d == 0) continue;
+                            int i = sel + d;
+                            if (i < 0 || i >= total) continue;
+                            int dist = d < 0 ? -d : d;
+                            int ax = W / 2 + d * L.gap;
+                            int ay = L.stage_y + 10 + (dist > 1 ? 6 : 0);
+                            int r = (dist == 1 ? 32 : 26) + 8;
                             int dx = mx - ax, dy = my - ay;
                             if (dx * dx + dy * dy <= r * r) {
                                 sel = i; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break;
@@ -220,14 +257,25 @@ static int login_screen(void) {
                     }
                     if (changed) break;
                     if (total > 1) {
-                        int da = (mx - (W / 2 - 500)) * (mx - (W / 2 - 500)) + (my - stage_y) * (my - stage_y);
-                        int db = (mx - (W / 2 + 500)) * (mx - (W / 2 + 500)) + (my - stage_y) * (my - stage_y);
+                        int da = (mx - (W / 2 - 300)) * (mx - (W / 2 - 300)) + (my - L.stage_y) * (my - L.stage_y);
+                        int db = (mx - (W / 2 + 300)) * (mx - (W / 2 + 300)) + (my - L.stage_y) * (my - L.stage_y);
                         if (da <= 30 * 30) { sel = (sel + total - 1) % total; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break; }
                         if (db <= 30 * 30) { sel = (sel + 1) % total; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break; }
                     }
-                    if (mx >= fx && mx < fx + fw && my >= fy && my < fy + 46) { focus = 0; changed = 1; break; }
-                    if (mx >= fx && mx < fx + fw && my >= by0 && my < by0 + 46) { submit = 1; break; }
-                    if (mx >= fx && mx < fx + fw && my >= ry0 && my < ry0 + rh0) {
+                    /* click on the compact overflow scroll track jumps to that account */
+                    int visible = L.vis * 2 + 1;
+                    if (total > visible) {
+                        int tw_trk = 150, tx0 = W / 2 - tw_trk / 2, ty0 = L.panel_y + L.panel_h + 9;
+                        if (mx >= tx0 - 6 && mx <= tx0 + tw_trk + 6 && my >= ty0 - 6 && my <= ty0 + 10) {
+                            int nx = mx - tx0; if (nx < 0) nx = 0; if (nx > tw_trk) nx = tw_trk;
+                            sel = nx * (total - 1) / tw_trk;
+                            if (sel < 0) sel = 0; if (sel >= total) sel = total - 1;
+                            np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break;
+                        }
+                    }
+                    if (mx >= L.fx && mx < L.fx + L.fw && my >= L.fy && my < L.fy + L.fh) { focus = 0; changed = 1; break; }
+                    if (mx >= L.fx && mx < L.fx + L.fw && my >= L.by0 && my < L.by0 + 46) { submit = 1; break; }
+                    if (mx >= L.fx && mx < L.fx + L.fw && my >= L.ry0 && my < L.ry0 + L.rh0) {
                         if (user_n < USER_MAX) {
                             mode = 1; rnu = rnp = rnp2 = 0; ru[0] = rp[0] = rp2[0] = 0;
                             rav = 0; rfocus = 0; rmsg[0] = 0;
@@ -308,8 +356,8 @@ static int login_screen(void) {
                     if (c == K_RIGHT) { sel = (sel + 1) % total; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break; }
                     if (c == K_UP || c == K_DOWN || c == '\t') { sel = (sel + 1) % total; np = 0; pw[0] = 0; msg[0] = 0; focus = 0; changed = 1; break; }
                     if (c == '\n' || c == '\r') { submit = 1; break; }
-                    if (c == '\b') { if (np > 0) { np--; pw[np] = 0; } msg[0] = 0; changed = 1; break; }
-                    if (c >= 32 && c <= 126) {
+                    if (c == '\b') { g_utf8_back(pw, &np); msg[0] = 0; changed = 1; break; }
+                    if (c >= 32 && c < 256 && c != 127) {
                         if (np < 20) { pw[np++] = (char)c; pw[np] = 0; }
                         msg[0] = 0; focus = 0; changed = 1; break;
                     }
@@ -323,12 +371,12 @@ static int login_screen(void) {
                         do_reg = 1; break;
                     }
                     if (c == '\b') {
-                        if (rfocus == 0) { if (rnu > 0) { rnu--; ru[rnu] = 0; } }
-                        else if (rfocus == 1) { if (rnp > 0) { rnp--; rp[rnp] = 0; } }
-                        else { if (rnp2 > 0) { rnp2--; rp2[rnp2] = 0; } }
+                        if (rfocus == 0) { g_utf8_back(ru, &rnu); }
+                        else if (rfocus == 1) { g_utf8_back(rp, &rnp); }
+                        else { g_utf8_back(rp2, &rnp2); }
                         rmsg[0] = 0; changed = 1; break;
                     }
-                    if (c >= 32 && c <= 126) {
+                    if (c >= 32 && c < 256 && c != 127) {
                         if (rfocus == 0) { if (rnu < 20) { ru[rnu++] = (char)c; ru[rnu] = 0; } }
                         else if (rfocus == 1) { if (rnp < 20) { rp[rnp++] = (char)c; rp[rnp] = 0; } }
                         else { if (rnp2 < 20) { rp2[rnp2++] = (char)c; rp2[rnp2] = 0; } }

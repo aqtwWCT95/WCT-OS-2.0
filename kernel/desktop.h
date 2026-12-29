@@ -9,13 +9,14 @@
 #include "widgets.h"
 #include "avatar_edit.h"
 #include "terminal_gui.h"
+static void app_bmp_view(int fi);          /* defined in paint.h (BMP image viewer) */
 #include "apps.h"
 #include "settings.h"
 #include "auth.h"
 
-#define ICON_COLS 3
+#define ICON_COLS 4
 #define ICON_X0 28
-#define ICON_Y0 58
+#define ICON_Y0 18
 #define CELL_W 112
 #define CELL_H 104
 #define ICON_SZ 56
@@ -27,7 +28,6 @@ static int desk_max_rows(void) {
     return r;
 }
 static int desk_sel;
-static int desk_theme_x0 = -1, desk_theme_x1 = -1, desk_wp_x0 = -1, desk_wp_x1 = -1;
 /* floating dock pinned entries: app id 0..9, or 100 + ramfs index for desktop files/folders */
 static int dock_n = 6;
 static int dock_pins[STORE_DOCK_MAX] = { 0, 1, 8, 9, 10, 11 };
@@ -76,24 +76,35 @@ static void store_save_now(void) {
 static u32 store_ramfs_hash(void) {
     u32 h = 2166136261u;
     for (int i = 0; i < ramfs_n; i++) {
-        const u8 *p = (const u8 *)&ramfs[i];
-        for (unsigned k = 0; k < sizeof(RamFile); k++) { h ^= p[k]; h *= 16777619u; }
+        const u8 *nm = (const u8 *)ramfs[i].name;
+        for (unsigned k = 0; k < RAMFS_NAME; k++) { h ^= nm[k]; h *= 16777619u; }
+        int meta[4] = { ramfs[i].size, ramfs[i].is_dir, ramfs[i].parent, ramfs[i].uid };
+        const u8 *mp = (const u8 *)meta;
+        for (unsigned k = 0; k < sizeof(meta); k++) { h ^= mp[k]; h *= 16777619u; }
+        int sz = ramfs[i].size; if (sz < 0) sz = 0; if (sz > RAMFS_SIZE - 1) sz = RAMFS_SIZE - 1;
+        const u8 *p = (const u8 *)ramfs[i].data;
+        for (int k = 0; k < sz; k++) { h ^= p[k]; h *= 16777619u; }
     }
     h ^= (u32)ramfs_n; h *= 16777619u;
     return h;
 }
 static u32 store_ramfs_seen;
-static void store_poll(void) {
+static int store_poll(void) {
+    int ok = 1;
     if (f32.ok) {
         u32 h = store_ramfs_hash();
         if (h != store_ramfs_seen) {
             if (fat32_sync_user()) store_ramfs_seen = h;
+            else { ser_s("FAT32: sync FAILED\n"); ok = 0; }
         }
+    } else {
+        ok = 0;   /* no FAT32 volume: files only live in RAM */
     }
-    if (!store_mounted) { store_dirty = 0; return; }
+    if (!store_mounted) { store_dirty = 0; return ok; }
     if (store_dirty || store_live_differs()) store_save_now();
+    return ok;
 }
-static void store_sync(void) { store_poll(); }
+static int store_sync(void) { return store_poll(); }
 static void store_boot_load(void) {
     store_img.csum = 0;
     dk_init();
@@ -144,6 +155,7 @@ static void store_boot_load(void) {
 static u64 desk_tsc_hz;
 static inline u64 desk_rdtsc(void) { u32 lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); return ((u64)hi << 32) | lo; }
 static void desk_tsc_init(void) {
+    if (boot_tsc_hz) { desk_tsc_hz = boot_tsc_hz; return; }   /* calibrated by boot_time_init() */
     u8 v = inb(0x61);
     outb(0x61, (u8)(v & ~3));                 /* PIT channel 2 gate low, speaker off */
     outb(0x43, 0xB0);                         /* ch2, mode 0 (one-shot), lobyte/hibyte */
@@ -230,46 +242,23 @@ static void draw_desktop(void) {
         if (i == desk_sel) g_round(lx - 7, ly - 4, lw + 14, 24, 8, p->accent);
         draw_clip(lx, ly, lb, lw, i == desk_sel ? 0xFFFFFF : (ui_is_xp() ? 0xFFFFFF : p->text));
     }
-    /* top bar */
-    int xp = ui_is_xp();
-    u32 c_txt = xp ? 0xFFFFFFu : p->text, c_dim = xp ? g_rgb(196,218,252) : p->dim;
-    u32 c_th  = xp ? g_rgb(255,236,150) : p->accent2, c_wp = xp ? 0xFFFFFFu : p->accent;
-    if (xp) {
-        g_grad_v(0, 0, W, 36, g_rgb(40,110,228), g_rgb(16,74,196));
-        g_fill(0, 36, W, 2, g_rgb(96,162,255));
-    } else {
-        g_fill(0, 0, W, 36, p->panel);
-        g_fill(0, 36, W, 2, p->accent);
-    }
-    if (xp) g_round_grad(12, 6, 24, 24, 7, g_rgb(126,206,84), g_rgb(44,138,22));
-    else g_round_grad(12, 6, 24, 24, 7, p->accent2, p->accent);
-    g_text_c(24, 10, "W", 0xFFFFFF);
-    g_text(46, 10, "WCT OS 2.0", c_txt);
-    g_text(46 + 84, 10, "| 桌面", c_dim);
-    {
-        char ub[48]; app_title_cat(ub, 48, "wct-os@", uname_of(cur_uid));
-        g_text(46 + 84 + 64, 10, ub, cur_uid == 0 ? (xp ? g_rgb(255,220,120) : p->warn) : c_th);
-    }
-    /* centre status: theme + wallpaper (both clickable) */
-    const char *th = themes[cur_theme].name;
-    const char *wp = wp_names[ui_wp];
-    int tl = g_len(th), wl = g_len(wp);
-    int tot = 56 + tl + 24 + 56 + wl;
-    int tx = W / 2 + 40 - tot / 2 + 30;
-    g_text(tx, 10, "主题: ", c_dim); g_text(tx + 56, 10, th, c_th);
-    g_text(tx + 56 + tl + 24, 10, "壁纸: ", c_dim); g_text(tx + 56 + tl + 24 + 56, 10, wp, c_wp);
-    desk_theme_x0 = tx; desk_theme_x1 = tx + 56 + tl + 8;
-    desk_wp_x0 = tx + 56 + tl + 24; desk_wp_x1 = tx + 56 + tl + 24 + 56 + wl + 8;
-    /* right: date + kernel */
-    char dstr[16]; desk_date(dstr);
-    g_text(W - 16 - 80, 10, dstr, c_txt);
-    g_text(W - 16 - 80 - 8 - 64, 10, "内核 1.0", c_dim);
-    /* bottom area is left clean: wm.h draws the floating dock + power button on top */
+    /* top bar removed: theme / wallpaper are configured in Settings and applied with 应用配置 */
 }
 
 #include "wm.h"
 #include "games.h"
 #include "paint.h"
+#include "browser.h"
+
+/* partial redraw of one desktop icon cell (selection highlight + icon + label) */
+static void desk_repaint_cell_at(int cx, int cy) {
+    wm_repaint_rect(cx - 4, cy - 10, CELL_W + 8, CELL_H + 20);
+}
+static void desk_repaint_cell(int idx) {
+    if (idx < 0 || idx >= DESK_ICON_MAX) return;
+    int x, y; desk_icon_origin(idx, &x, &y);
+    desk_repaint_cell_at(x, y);
+}
 
 /* left press on a desktop icon: release quickly = click (two quick clicks open the icon),
  * hold ~420 ms = pick the icon up, a 2px flat ghost frame follows the mouse, drop to reposition. */
@@ -277,6 +266,7 @@ static void desk_press_icon(int hit, int mx, int my) {
     static int last_hit = -1;
     static u64 last_t;
     int cx, cy; desk_icon_origin(hit, &cx, &cy);
+    int prev_sel = desk_sel;
     int offx = mx - cx, offy = my - cy;
     u64 t0 = desk_rdtsc();
     const int hold_ms = 420;
@@ -287,7 +277,7 @@ static void desk_press_icon(int hit, int mx, int my) {
             int maxx = (int)fb_w - CELL_W - 4, maxy = (int)fb_h - 108 - CELL_H - 4;
             int nx = cx, ny = cy;
             if (nx < 6) nx = 6; if (nx > maxx) nx = maxx;
-            if (ny < 42) ny = 42; if (ny > maxy) ny = maxy;
+            if (ny < 0) ny = 0; if (ny > maxy) ny = maxy;
             dr_w = CELL_W - 4; dr_h = CELL_H - 10;
             dr_x = nx + 2; dr_y = ny - 6;
             mouse_hide(); ms_enabled = 1; dr_save(); dr_draw(); mouse_show();
@@ -295,7 +285,7 @@ static void desk_press_icon(int hit, int mx, int my) {
                 input_poll();
                 int tx = ms_x - offx, ty = ms_y - offy;
                 if (tx < 6) tx = 6; if (tx > maxx) tx = maxx;
-                if (ty < 42) ty = 42; if (ty > maxy) ty = maxy;
+                if (ty < 0) ty = 0; if (ty > maxy) ty = maxy;
                 if (tx != nx || ty != ny) {
                     mouse_hide(); dr_restore();
                     nx = tx; ny = ty; dr_x = nx + 2; dr_y = ny - 6;
@@ -310,7 +300,9 @@ static void desk_press_icon(int hit, int mx, int my) {
             ms_click_x = -1;
             last_hit = -1;
             store_poll();
-            wm_repaint_all();
+            if (prev_sel != hit) desk_repaint_cell(prev_sel);
+            desk_repaint_cell_at(cx, cy);
+            desk_repaint_cell_at(nx, ny);
             return;
         }
         __asm__ volatile("pause");
@@ -320,11 +312,14 @@ static void desk_press_icon(int hit, int mx, int my) {
     if (last_hit == hit && desk_ms_ticks(t1 - last_t) < 600) {
         last_hit = -1;
         desk_sel = hit;
+        if (prev_sel != hit) desk_repaint_cell(prev_sel);
+        desk_repaint_cell(hit);
         wm_open_icon(hit);
     } else {
         last_hit = hit; last_t = t1;
         desk_sel = hit;
-        wm_repaint_all();
+        if (prev_sel != hit) desk_repaint_cell(prev_sel);
+        desk_repaint_cell(hit);
     }
 }
 
@@ -334,6 +329,7 @@ static int desktop_loop(void) {
     ui_drag_reset();
     desk_tsc_init();
     wm_active = 1;
+    dock_anim_init();
     wm_close_all();
     wm_tick_sec = -1; wm_blink_sec = -1; wm_blink_on = 1; wm_tick_sec = -1;
     Task *dp = proc_find_name("desktop"); proc_set(dp, "运行中");
@@ -358,6 +354,7 @@ static int desktop_loop(void) {
         }
         input_poll();
         wm_tick();
+        if (ime_dirty) { ime_dirty = 0; wm_repaint_ime(); }
         if (kqn) {
             int c = keyq_pop();
             int fs = wm_focus;   /* slot id */
@@ -368,28 +365,23 @@ static int desktop_loop(void) {
                 if (pending_edit_fi >= 0 || mode_request) continue;
                 if (wm_wins[fs].used) {
                     if (cur_theme != wm_last_theme) { wm_repaint_all(); }
-                    else {
-                        mouse_hide(); ms_enabled = 1;
-                        wm_blit(&wm_wins[fs]);
-                        wm_draw_taskbar();
-                        mouse_show();
-                    }
+                    else wm_repaint_win(fs);
                 } else wm_repaint_all();
                 continue;
             }
             int fsl[RAMFS_MAX]; int nfs = desk_fs_list(fsl); int total = N_ICONS + nfs;
             if (desk_sel >= total) desk_sel = total - 1;
             if (desk_sel < 0) desk_sel = 0;
-            if (c == K_LEFT) { if ((desk_sel % ICON_COLS) > 0) desk_sel--; wm_repaint_all(); }
-            else if (c == K_RIGHT) { if ((desk_sel % ICON_COLS) < ICON_COLS - 1 && desk_sel + 1 < total) desk_sel++; wm_repaint_all(); }
-            else if (c == K_UP) { if (desk_sel >= ICON_COLS) desk_sel -= ICON_COLS; wm_repaint_all(); }
-            else if (c == K_DOWN) { if (desk_sel + ICON_COLS < total) desk_sel += ICON_COLS; wm_repaint_all(); }
-            else if (c == '\t') { desk_sel = (desk_sel + 1) % total; wm_repaint_all(); }
-            else if (c == 't' || c == 'T') { set_theme((cur_theme + 1) % N_THEMES); wm_repaint_all(); }
-            else if (c == 'w' || c == 'W') { wp_cycle(1); wm_repaint_all(); }
+            int oldsel = desk_sel;
+            if (c == K_LEFT) { if ((desk_sel % ICON_COLS) > 0) desk_sel--; }
+            else if (c == K_RIGHT) { if ((desk_sel % ICON_COLS) < ICON_COLS - 1 && desk_sel + 1 < total) desk_sel++; }
+            else if (c == K_UP) { if (desk_sel >= ICON_COLS) desk_sel -= ICON_COLS; }
+            else if (c == K_DOWN) { if (desk_sel + ICON_COLS < total) desk_sel += ICON_COLS; }
+            else if (c == '\t') { desk_sel = (desk_sel + 1) % total; }
             else if (c == '?' || c == 'h' || c == 'H') { wm_open(APP_HELP, -1); }
             else if (c == '\n' || c == '\r' || c == ' ') { wm_open_icon(desk_sel); }
             else if (c >= '1' && c <= '9') { desk_sel = c - '1'; wm_open_icon(desk_sel); }
+            if (desk_sel != oldsel) { desk_repaint_cell(oldsel); desk_repaint_cell(desk_sel); }
             continue;
         }
         if (ms_click_x >= 0) {
@@ -397,11 +389,13 @@ static int desktop_loop(void) {
             ms_click_x = -1;
             if (btn & 2) {
                 int rslot = wm_win_at(mx, my);
-                if (rslot >= 0 && wm_wins[rslot].used && wm_wins[rslot].app == APP_GAMES && my > wm_wins[rslot].y + 44) {
-                    wm_click(mx, my);              /* right click inside game content: minesweeper flag etc. */
+                if (rslot >= 0 && wm_wins[rslot].used &&
+                    ((wm_wins[rslot].app == APP_GAMES && my > wm_wins[rslot].y + 44) ||
+                     (wm_wins[rslot].app == APP_PAINT && my > wm_wins[rslot].y + 40))) {
+                    wm_click(mx, my);              /* right click inside game/paint content: flag / pan canvas */
                 } else { wm_context_menu(mx, my); store_poll(); }   /* right click: compact context menu */
             }
-            else if (my >= 36 && my < (int)fb_h - 48 && wm_win_at(mx, my) < 0) {
+            else if (my >= 0 && my < (int)fb_h - 48 && wm_win_at(mx, my) < 0) {
                 int hit = desk_icon_hit(mx, my);
                 if (hit >= 0) desk_press_icon(hit, mx, my);   /* click/双击/长按拖动 */
                 else wm_click(mx, my);

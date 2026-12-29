@@ -8,6 +8,7 @@ third_party/*
 !third_party/micropython/**
 k01_boot.ppm
 debug.log
+*.bak_res
 *.o
 *.pe
 *.elf

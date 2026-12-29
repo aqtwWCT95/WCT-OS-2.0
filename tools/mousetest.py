@@ -104,6 +104,10 @@ def main(args):
             move_by(dx, dy)
             json.dump(cur, open(os.path.join(ROOT, "test", "mouse_pos.json"), "w"))
         elif a == "click": click("left")
+        elif a in ("wheelup", "wheeldown"):
+            wb = "wheel-up" if a == "wheelup" else "wheel-down"
+            send_ev([{"type": "btn", "data": {"down": True, "button": wb}}]); time.sleep(0.06)
+            send_ev([{"type": "btn", "data": {"down": False, "button": wb}}]); time.sleep(0.22)
         elif a == "rclick": click("right")
         elif a == "down":
             send_ev([{"type": "btn", "data": {"down": True, "button": "left"}}]); time.sleep(0.15)

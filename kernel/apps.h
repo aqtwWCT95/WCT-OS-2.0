@@ -125,7 +125,7 @@ static void app_files_run(int start_dir, int start_view) {
                     sel = r;
                     if (back && r == 0) { cdir = ramfs[cdir].parent; if (cdir < 0) cdir = 0; sel = 0; break; }
                     int e = list[r - back];
-                    if (ramfs[e].is_dir) { cdir = e; sel = 0; } else view = e;
+                    if (ramfs[e].is_dir) { cdir = e; sel = 0; } else if (ramfs_is_bmp(e)) { app_bmp_view(e); } else view = e;
                     break;
                 }
             }
@@ -143,7 +143,7 @@ static void app_files_run(int start_dir, int start_view) {
             if (sel < total) {
                 if (back && sel == 0) { cdir = ramfs[cdir].parent; if (cdir < 0) cdir = 0; sel = 0; continue; }
                 int e = list[sel - back];
-                if (ramfs[e].is_dir) { cdir = e; sel = 0; } else view = e;
+                if (ramfs[e].is_dir) { cdir = e; sel = 0; } else if (ramfs_is_bmp(e)) { app_bmp_view(e); } else view = e;
             }
         }
     }
@@ -217,7 +217,7 @@ static void app_editor_file(int fi) {
         else if (c == '\n' || c == '\r') {
             if (!ro && ramfs[fi].size < RAMFS_SIZE - 2) { ramfs[fi].data[ramfs[fi].size++] = '\n'; ramfs[fi].data[ramfs[fi].size] = 0; }
         }
-        else if (c >= 32 && c <= 126) {
+        else if (c >= 32 && c < 256 && c != 127) {
             if (!ro && ramfs[fi].size < RAMFS_SIZE - 2) { ramfs[fi].data[ramfs[fi].size++] = (char)c; ramfs[fi].data[ramfs[fi].size] = 0; }
         }
     }

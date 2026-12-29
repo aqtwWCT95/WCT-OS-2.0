@@ -32,9 +32,10 @@ static void wp_cloud(int cx, int cy, int s, u32 sky) {
 
 /* Windows XP "Bliss"-style wallpaper: deep blue sky, white cumulus, rolling sunlit green hill */
 static void wp_xp_bliss(int W, int H) {
+    int cx0, cy0, cx1, cy1; fb_clip_bounds(&cx0, &cy0, &cx1, &cy1);
     u32 sky_top = g_rgb(30,104,202), sky_hor = g_rgb(172,216,248);
     int horizon = H * 62 / 100;
-    for (int y = 0; y < H; y++) {
+    for (int y = cy0; y < cy1; y++) {
         int t = y < horizon ? y * 255 / horizon : 255;
         fb_fill(0, y, W, 1, mixc(sky_top, sky_hor, t));
     }
@@ -47,23 +48,27 @@ static void wp_xp_bliss(int W, int H) {
 
     /* distant blue-green ridge on the right, behind the main hill */
     int far_top = H * 55 / 100;
-    for (int x = 0; x < W; x++) {
+    for (int x = cx0; x < cx1; x++) {
         int dx = x - W * 88 / 100;
         int yb = far_top + (dx * dx) * H / (W * W * 6);
         u32 fc = mixc(g_rgb(118,178,150), g_rgb(86,154,120), (yb - far_top) * 255 / (H / 3));
-        if (yb < H) fb_fill(x, yb, 1, H - yb, fc);
+        if (yb < cy1) {
+            int y0 = yb < cy0 ? cy0 : yb;
+            if (y0 < cy1) fb_fill(x, y0, 1, cy1 - y0, fc);
+        }
     }
 
     /* main hill: crest near x = 36% W, quadratic fall-off to both sides */
     int xc = W * 36 / 100, ytop = H * 46 / 100;
-    for (int x = 0; x < W; x++) {
+    for (int x = cx0; x < cx1; x++) {
         long long dx = (long long)x - xc;
         int yh = ytop + (int)(dx * dx * H / ((long long)W * W * 2));
-        if (yh >= H) continue;
+        if (yh >= cy1) continue;
         int span = H - yh;
         u32 ridge = g_rgb(176,224,92);
-        fb_fill(x, yh, 1, 3, ridge);
-        for (int y = yh + 3; y < H; y++) {
+        if (yh + 3 > cy0 && yh < cy1) fb_fill(x, yh, 1, 3, ridge);
+        int ys = yh + 3; if (ys < cy0) ys = cy0;
+        for (int y = ys; y < cy1; y++) {
             int t = (y - yh) * 255 / span;
             u32 c;
             if (t < 120) c = mixc(g_rgb(128,198,58), g_rgb(74,164,42), t * 255 / 120);
@@ -74,7 +79,8 @@ static void wp_xp_bliss(int W, int H) {
     /* sunlit field streaks across the foreground grass */
     for (int k = 0; k < 5; k++) {
         int sy = H * (66 + k * 6) / 100;
-        for (int x = 0; x < W; x++) {
+        if (sy < cy0 || sy >= cy1) continue;
+        for (int x = cx0; x < cx1; x++) {
             int dx = x - xc; int yh = ytop + (int)((long long)dx * dx * H / ((long long)W * W * 2));
             if (sy <= yh + 4) continue;
             int wave = (x + k * 190) % 300;

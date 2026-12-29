@@ -4,6 +4,10 @@
 #ifndef WCT_SETTINGS_H
 #define WCT_SETTINGS_H
 
+static const char *st_res_label[6] = {
+    "1280x720 (720p)", "1366x768 (WXGA)", "1600x900 (HD+)",
+    "1920x1080 (Full HD)", "2560x1440 (2K)", "1024x768 (4:3)"
+};
 static int st_rect[16][4];      /* clickable regions computed while drawing: [id] = x0,y0,x1,y1 */
 static void st_set(int id, int x0, int y0, int x1, int y1) {
     st_rect[id][0] = x0; st_rect[id][1] = y0; st_rect[id][2] = x1; st_rect[id][3] = y1;
@@ -34,7 +38,10 @@ static void st_field(const Pal *p, const char *text, int len, int mask, int x, i
 
 static void app_settings(void) {
     int mode = 0;              /* 0 main, 1 edit username, 2 change password, 3 draw custom avatar */
-    int focus = 0;             /* focused main button id 0..10 */
+    int focus = 0;             /* focused main button id 0..11 */
+    int res_sel = fat32_read_res_pref();   /* 0..5, matches GRUB resolution menu order */
+    int theme_sel = cur_theme;             /* pending appearance config, applied with 应用配置 */
+    int wp_sel = ui_wp;
     int fld = 0;               /* focused password field 0..2 */
     char f1[24], f2[24], f3[24]; int n1 = 0, n2 = 0, n3 = 0;
     f1[0] = f2[0] = f3[0] = 0;
@@ -77,18 +84,28 @@ static void app_settings(void) {
             g_text(bx, y, "外观与主题", p->accent);
             g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 30;
             g_text(bx, y, "主题", p->dim);
-            st_button(p, 2, "<", bx + 80, y - 4, 36, 30, 0);
-            g_text(bx + 140, y, themes[cur_theme].name, p->accent2);
-            st_button(p, 3, ">", bx + 300, y - 4, 36, 30, 0);
-            g_text(bx + 360, y, "11 套配色（含怀旧主题），立即生效", p->dim); y += 44;
+            st_button(p, 2, "<", bx + 80, y - 4, 36, 30, focus == 2);
+            g_text(bx + 140, y, themes[theme_sel].name, p->accent2);
+            st_button(p, 3, ">", bx + 300, y - 4, 36, 30, focus == 3);
+            g_text(bx + 360, y, "设置中选择，点击应用配置生效", p->dim); y += 40;
             g_text(bx, y, "壁纸", p->dim);
-            st_button(p, 4, "<", bx + 80, y - 4, 36, 30, 0);
-            g_text(bx + 140, y, wp_names[ui_wp], p->accent);
-            st_button(p, 5, ">", bx + 300, y - 4, 36, 30, 0);
-            g_text(bx + 360, y, "星空 / 霓虹网格 / 渐变 / 怀旧蓝天", p->dim); y += 48;
+            st_button(p, 4, "<", bx + 80, y - 4, 36, 30, focus == 4);
+            g_text(bx + 140, y, theme_sel == THEME_XP ? "怀旧蓝天（锁定）" : wp_names[wp_sel], p->accent);
+            st_button(p, 5, ">", bx + 300, y - 4, 36, 30, focus == 5);
+            g_text(bx + 360, y, "设置中选择，点击应用配置生效", p->dim); y += 40;
+            st_button(p, 12, "应用配置", bx + 80, y, 180, 34, focus == 12);
+            {
+                int eff_wp = theme_sel == THEME_XP ? 3 : wp_sel;
+                if (theme_sel == cur_theme && eff_wp == ui_wp) g_text(bx + 280, y + 9, "当前配置已应用", p->dim);
+                else g_text(bx + 280, y + 9, "有未应用的更改", p->warn);
+            }
+            y += 46;
             g_text(bx, y, "窗口拖动", p->dim);
             st_button(p, 10, store_img.drag_full ? "完整拖动（实时跟随）" : "幽灵框（极简 2px 边框）", bx + 110, y - 4, 280, 30, focus == 10);
-            g_text(bx + 404, y, "点击切换，立即生效并持久化", p->dim); y += 46;
+            g_text(bx + 404, y, "点击切换，立即生效并持久化", p->dim); y += 40;
+            g_text(bx, y, "分辨率", p->dim);
+            st_button(p, 11, st_res_label[res_sel], bx + 110, y - 4, 280, 30, focus == 11);
+            g_text(bx + 404, y, "点击切换，写入U盘重启生效", p->dim); y += 42;
             g_text(bx, y, "会话", p->accent);
             g_fill(bx, y + 20, ww - 72, 1, mixc(p->panel, p->accent, 110)); y += 30;
             st_button(p, 6, "锁定屏幕", bx, y, 180, 36, focus == 6);
@@ -190,19 +207,19 @@ static void app_settings(void) {
                 }
                 continue;
             }
-            for (int i = 0; i < 11; i++) if (st_hit(i, mx, my)) { focus = i; act = i; break; }
+            for (int i = 0; i < 13; i++) if (st_hit(i, mx, my)) { focus = i; act = i; break; }
             if (act < 0) continue;
         } else if (mode == 0) {
             if (c == 27) { done = 1; continue; }
-            if (c == K_UP || c == K_LEFT) { focus = (focus + 10) % 11; continue; }
-            if (c == K_DOWN || c == K_RIGHT) { focus = (focus + 1) % 11; continue; }
+            if (c == K_UP || c == K_LEFT) { focus = (focus + 12) % 13; continue; }
+            if (c == K_DOWN || c == K_RIGHT) { focus = (focus + 1) % 13; continue; }
             if (c == '\n' || c == '\r' || c == ' ') { act = focus; }
             else continue;
         } else if (mode == 1) {
             if (c == 27) { mode = 0; msg[0] = 0; continue; }
-            if (c == '\b') { if (n1 > 0) { n1--; f1[n1] = 0; } continue; }
+            if (c == '\b') { g_utf8_back(f1, &n1); continue; }
             if (c == '\n' || c == '\r') { act = 8; }
-            else if (c >= 32 && c <= 126 && n1 < 20) { f1[n1++] = (char)c; f1[n1] = 0; continue; }
+            else if (c >= 32 && c < 256 && c != 127 && n1 < 20) { f1[n1++] = (char)c; f1[n1] = 0; continue; }
             else continue;
         } else if (mode == 3) {
             if (c == 27) { mode = 0; msg[0] = 0; continue; }
@@ -226,21 +243,15 @@ static void app_settings(void) {
             if (c == 27) { mode = 0; msg[0] = 0; continue; }
             if (c == '\t' || c == K_DOWN || c == K_UP) { fld = (fld + (c == K_UP ? 2 : 1)) % 3; continue; }
             if (c == '\b') {
-                if (fld == 0 && n1 > 0) { n1--; f1[n1] = 0; }
-                else if (fld == 1 && n2 > 0) { n2--; f2[n2] = 0; }
-                else if (fld == 2 && n3 > 0) { n3--; f3[n3] = 0; }
+                if (fld == 0) g_utf8_back(f1, &n1); else if (fld == 1) g_utf8_back(f2, &n2); else if (fld == 2) g_utf8_back(f3, &n3);
                 continue;
             }
             if (c == '\n' || c == '\r') { if (fld < 2) { fld++; continue; } act = 8; }
-            else if (c >= 32 && c <= 126) {
-                if (fld == 0 && n1 < 20) { f1[n1++] = (char)c; f1[n1] = 0; }
-                else if (fld == 1 && n2 < 20) { f2[n2++] = (char)c; f2[n2] = 0; }
-                else if (fld == 2 && n3 < 20) { f3[n3++] = (char)c; f3[n3] = 0; }
-                continue;
+            else if (c >= 32 && c < 256 && c != 127) { if (fld == 0 && n1 < 20) { f1[n1++] = (char)c; f1[n1] = 0; } else if (fld == 1 && n2 < 20) { f2[n2++] = (char)c; f2[n2] = 0; } else if (fld == 2 && n3 < 20) { f3[n3++] = (char)c; f3[n3] = 0; } continue;
             }
             else continue;
         }
-        if (act < 0 || act > 10) continue;
+        if (act < 0 || act > 12) continue;
         if (mode == 0 && act == 8) {
             int av = accounts[active_user].avatar;
             if (av == AVATAR_CUSTOM || av >= AVATAR_PRESETS - 1) av = 0;
@@ -257,14 +268,39 @@ static void app_settings(void) {
             if (cur_uid == 0) { msg_ok = 0; str_copy(msg, "root 密码固定为 root；请切回普通用户修改密码", sizeof(msg)); }
             else { mode = 2; fld = 0; n1 = n2 = n3 = 0; f1[0] = f2[0] = f3[0] = 0; msg[0] = 0; msg_ok = 0; }
         }
-        else if (act == 2) { set_theme((cur_theme + N_THEMES - 1) % N_THEMES); }
-        else if (act == 3) { set_theme((cur_theme + 1) % N_THEMES); }
-        else if (act == 4) { wp_cycle(-1); }
-        else if (act == 5) { wp_cycle(1); }
+        else if (act == 2) {
+            int old = theme_sel;
+            theme_sel = (theme_sel + N_THEMES - 1) % N_THEMES;
+            if (theme_sel == THEME_XP) wp_sel = 3;
+            else if (old == THEME_XP && wp_sel == 3) wp_sel = 0;
+        }
+        else if (act == 3) {
+            int old = theme_sel;
+            theme_sel = (theme_sel + 1) % N_THEMES;
+            if (theme_sel == THEME_XP) wp_sel = 3;
+            else if (old == THEME_XP && wp_sel == 3) wp_sel = 0;
+        }
+        else if (act == 4) { if (theme_sel != THEME_XP) wp_sel = (wp_sel + N_WP - 1) % N_WP; }
+        else if (act == 5) { if (theme_sel != THEME_XP) wp_sel = (wp_sel + 1) % N_WP; }
+        else if (act == 12) {
+            if (theme_sel == THEME_XP) wp_sel = 3;
+            set_theme(theme_sel);
+            ui_wp = (theme_sel == THEME_XP) ? 3 : wp_sel;
+            store_dirty = 1; store_poll();
+            msg_ok = 1;
+            str_copy(msg, store_mounted ? "外观配置已应用并写入磁盘" : "外观配置已应用（未挂载磁盘，仅本次有效）", sizeof(msg));
+        }
         else if (act == 10) {
             store_img.drag_full = store_img.drag_full ? 0 : 1;
             store_dirty = 1; msg_ok = 1;
             str_copy(msg, store_img.drag_full ? "窗口拖动：完整拖动（窗口实时跟随鼠标）" : "窗口拖动：幽灵框（拖动时只显示 2px 极简边框）", sizeof(msg));
+        }
+        else if (act == 11) {
+            res_sel = (res_sel + 1) % 6;
+            int ok = fat32_write_res_pref(res_sel);
+            msg_ok = ok;
+            if (ok) str_copy(msg, "分辨率已保存，重启后生效（开机菜单默认选中该项）", sizeof(msg));
+            else str_copy(msg, "未能写入 U 盘，分辨率设置未保存", sizeof(msg));
         }
         else if (act == 6 || act == 7) { store_sync(); mode_request = 3; done = 1; }
         else if (act == 9) {
@@ -296,7 +332,7 @@ static void app_settings(void) {
                 }
             }
         }
-        if ((act >= 2 && act <= 10)) store_poll();   /* theme / wallpaper / drag mode / account changes -> save */
+        if (act == 8 || act == 10) store_poll();   /* avatar / drag mode changes -> save; theme+wallpaper saved by 应用配置 */
     }
     proc_app_end(tp);
     ui_close_reset(); ui_drag_reset();

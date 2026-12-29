@@ -3,9 +3,9 @@
 #define WCT_ICONS_H
 
 #define IP(v) ((s * (v)) / 100)
-#define N_ICONS 11
+#define N_ICONS 12
 
-static const char *icon_labels[N_ICONS] = { "终端", "文件", "编辑器", "计算器", "主题", "监视器", "时钟", "系统", "设置", "游戏", "画图" };
+static const char *icon_labels[N_ICONS] = { "终端", "文件", "编辑器", "计算器", "主题", "监视器", "时钟", "系统", "设置", "游戏", "画图", "浏览器" };
 
 /* ---- avatars: palette shared by the pixel-avatar editor and renderer ---- */
 static const u32 av_pal[16] = {
@@ -299,6 +299,18 @@ static void ico_paint(int x, int y, int s) {
     g_line(x + IP(61), y + IP(77), x + IP(82), y + IP(56), g_rgb(120, 53, 15), 4);
     g_line(x + IP(55), y + IP(82), x + IP(63), y + IP(74), g_rgb(255, 255, 255), 3);
 }
+static void ico_browser(int x, int y, int s) {
+    /* blue tile + white globe with meridians */
+    ico_tile(x, y, s, g_rgb(56, 189, 248), g_rgb(37, 99, 235));
+    g_circle(x + IP(50), y + IP(50), IP(30), g_rgb(255, 255, 255));
+    g_circle(x + IP(50), y + IP(50), IP(26), g_rgb(37, 99, 235));
+    g_line(x + IP(24), y + IP(50), x + IP(76), y + IP(50), g_rgb(255, 255, 255), 3);
+    g_line(x + IP(50), y + IP(24), x + IP(50), y + IP(76), g_rgb(255, 255, 255), 3);
+    g_line(x + IP(28), y + IP(36), x + IP(72), y + IP(36), g_rgb(186, 230, 253), 2);
+    g_line(x + IP(28), y + IP(64), x + IP(72), y + IP(64), g_rgb(186, 230, 253), 2);
+    g_circle(x + IP(50), y + IP(50), IP(10), g_rgb(56, 189, 248));
+}
+static void ico_help(int x, int y, int s);
 static void draw_icon(int id, int x, int y, int s) {
     switch (id) {
     case 0: ico_terminal(x, y, s); break;
@@ -312,6 +324,8 @@ static void draw_icon(int id, int x, int y, int s) {
     case 8: ico_settings(x, y, s); break;
     case 9: ico_games(x, y, s); break;
     case 10: ico_paint(x, y, s); break;
+    case 11: ico_browser(x, y, s); break;
+    case 12: ico_help(x, y, s); break;
     default: ico_help(x, y, s); break;
     }
 }

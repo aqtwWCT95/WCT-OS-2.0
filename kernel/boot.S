@@ -10,9 +10,12 @@ mb2_start:
     .long mb2_end - mb2_start
     .long -(MB2_MAGIC + MB2_ARCH + (mb2_end - mb2_start))
     .align 8
+    /* Multiboot2 framebuffer request tag (type 5): default 1280x720x32 (720p).
+     * build-usb.ps1 also emits patched kernel copies for other modes; the GRUB
+     * menu entries pick one, so users can choose the resolution at boot. */
     .word 5, 0
     .long 20
-    .long 1920, 1080, 32
+    .long 1280, 720, 32
     .align 8
     .word 0, 0
     .long 8

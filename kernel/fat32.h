@@ -16,7 +16,7 @@ typedef struct {
     u32 bps, spc, reserved, nfats, fat_sz, root_clus, total_clus;
 } Fat32Vol;
 static Fat32Vol f32;
-static u8 f32_iobuf[4096] __attribute__((aligned(16)));
+static u8 f32_iobuf[65536] __attribute__((aligned(16)));  /* up to 64 KiB clusters (spc=128) */
 static u8 f32_fat_sec[512] __attribute__((aligned(16)));
 static u64 f32_fat_sec_lba = (u64)-1;
 static u32 f32_alloc_hint = 2;
@@ -46,9 +46,10 @@ static int f32_wrclus(u32 c, const void *buf) {
     return dk_write(f32.dev, f32_clus_lba(c), f32.spc, (void *)buf);
 }
 static int f32_zero_clus(u32 c) {
-    for (u32 i = 0; i < 512; i++) f32_iobuf[i] = 0;
-    for (u32 s = 0; s < f32.spc; s++) if (!f32_wrsec(f32_clus_lba(c) + s, f32_iobuf)) return 0;
-    return 1;
+    u32 cb = f32_cbytes();
+    if (cb > sizeof(f32_iobuf)) return 0;
+    for (u32 i = 0; i < cb; i++) f32_iobuf[i] = 0;
+    return f32_wrclus(c, f32_iobuf);
 }
 static u32 f32_next(u32 c) {
     if (c < 2 || c >= f32.total_clus + 2) return 0;
@@ -378,6 +379,7 @@ static int f32_dw_emit(FatDw *d, const u8 e[32]) {
         u32 nc = f32_alloc_clus();
         if (!nc) return 0;
         if (!f32_set_entry(d->cur, nc)) return 0;
+        if (!f32_zero_clus(nc)) return 0;   /* directory clusters must start empty (no stale LFN slots) */
         d->cur = nc; d->slot = 0;
     }
     u64 lba = f32_clus_lba(d->cur) + (d->slot * 32) / 512;
@@ -510,6 +512,69 @@ static int fat32_sync_user(void) {
     return 1;
 }
 
+/* ---- small root-level config file (WCTRES.CFG) read/written by Settings ---- */
+static int fat32_write_res_pref(int idx) {
+    if (!f32.ok) return 0;
+    if (idx < 0) idx = 0;
+    if (idx > 5) idx = 5;
+    char txt[32];
+    const char *p = "set wct_default=";
+    int n = 0;
+    while (p[n] && n < 30) { txt[n] = p[n]; n++; }
+    txt[n++] = (char)('0' + idx);
+    txt[n++] = '\n';
+    f32_short_seq = 0; f32_fat_sec_lba = (u64)-1;
+    F32Ent e;
+    int have = f32_find_root_entry("WCTRES.CFG", &e);
+    if (have && e.clus >= 2) f32_free_chain(e.clus);
+    u32 clus = f32_write_data(txt, (u32)n);
+    if (!clus) return 0;
+    if (have) {
+        u8 sec[512];
+        if (!f32_rdsec(e.slot_lba, sec)) return 0;
+        u8 *d = sec + e.slot_off;
+        d[11] = 0x20;
+        *(u16 *)(d + 20) = (u16)(clus >> 16);
+        *(u16 *)(d + 26) = (u16)(clus & 0xFFFF);
+        *(u32 *)(d + 28) = (u32)n;
+        if (!f32_wrsec(e.slot_lba, sec)) return 0;
+    } else {
+        u8 s11[11];
+        for (int i = 0; i < 11; i++) s11[i] = ' ';
+        const char *a = "WCTRES", *b = "CFG";
+        for (int i = 0; a[i] && i < 8; i++) s11[i] = (u8)a[i];
+        for (int i = 0; b[i] && i < 3; i++) s11[8 + i] = (u8)b[i];
+        u8 ent[32];
+        f32_short_entry(s11, 0x20, clus, (u32)n, ent);
+        if (!f32_dir_append(f32.root_clus, ent)) { f32_free_chain(clus); return 0; }
+    }
+    ser_s("FAT32: WCTRES.CFG -> "); ser_h((u64)idx); ser_s("\n");
+    return 1;
+}
+static int fat32_read_res_pref(void) {
+    if (!f32.ok) return 0;
+    F32Ent e;
+    if (!f32_find_root_entry("WCTRES.CFG", &e)) return 0;
+    if ((e.attr & 0x10) || e.clus < 2) return 0;
+    char b[32];
+    u32 sz = e.size;
+    if (sz > 31) sz = 31;
+    if (sz == 0) return 0;
+    for (u32 i = 0; i < 32; i++) b[i] = 0;
+    f32_read_data(e.clus, sz, (u8 *)b, 31);
+    int val = 0;
+    for (u32 i = 0; i < sz; i++) {
+        if (b[i] == '=') {
+            u32 j = i + 1;
+            while (j < sz && (b[j] == ' ' || b[j] == '\t')) j++;
+            if (j < sz && b[j] >= '0' && b[j] <= '9') val = b[j] - '0';
+            break;
+        }
+    }
+    if (val < 0 || val > 5) val = 0;
+    return val;
+}
+
 /* ---- mount FAT32 partition from the GPT and load /WCTUSER ---- */
 static int fat32_mount_part(DkDev dv) {
     u8 sec[512];
@@ -540,7 +605,7 @@ static int fat32_mount_part(DkDev dv) {
         u32 psec = *(u32 *)(sec + 32);
         if (bps != 512) continue;
         if (!(sec[82] == 'F' && sec[83] == 'A' && sec[84] == 'T' && sec[85] == '3' && sec[86] == '2')) continue;
-        if (spc == 0 || (spc & (spc - 1)) || spc > 8) continue;
+        if (spc == 0 || (spc & (spc - 1)) || spc > 128) continue;
         if (total16 != 0 || reserved == 0 || nfats < 1 || nfats > 4 || fatsz == 0 || root < 2) continue;
         if (psec == 0) continue;
         u32 data_sec = reserved + nfats * fatsz;

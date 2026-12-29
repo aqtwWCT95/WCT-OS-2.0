@@ -31,12 +31,16 @@ def main():
     filesz = 0
     memsz = 0
     for name, vaddr, vsize, rptr, rsize in secs:
+        if name == '.reloc':
+            continue  # MinGW base-reloc table: not needed at fixed 0x800000, and it sits after the huge .bss gap
         if rsize:
             filesz = max(filesz, vaddr + rsize)
         memsz = max(memsz, vaddr + max(vsize, rsize))
     # build image buffer: RVA vaddr -> img[vaddr]
     img = bytearray(memsz)
     for name, vaddr, vsize, rptr, rsize in secs:
+        if name == '.reloc':
+            continue
         if rsize:
             img[vaddr:vaddr + rsize] = d[rptr:rptr + rsize]
     # ELF64 header + one program header + section headers (required by GRUB)

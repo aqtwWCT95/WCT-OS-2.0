@@ -45,18 +45,25 @@ if (-not $py) {
 }
 if (-not $py) { throw 'Python not found. Set WCT_PYTHON.' }
 
-# 4) package GRUB standalone with embedded kernel + busybox + font
+# 4) package GRUB standalone with embedded multi-resolution kernels + busybox + font
 $busybox = Join-Path $root 'linux\esp\compat\bin\busybox'
 if (-not (Test-Path $busybox)) { throw "busybox module missing: $busybox" }
+$videoDir = Join-Path $root 'build_kernel\video'
+& $py (Join-Path $root 'tools\mkvideo.py') (Join-Path $root 'dist\WCT-OS-kernel.elf') $videoDir
+if ($LASTEXITCODE -ne 0) { throw 'mkvideo.py failed' }
 $outEfi = Join-Path $root 'boot_k\esp\EFI\BOOT\BOOTX64.EFI'
-& $grubExe -O x86_64-efi -d $grubModDir -o $outEfi `
-    --modules='part_gpt part_msdos fat normal multiboot2 all_video gfxterm font' `
-    "boot/grub/grub.cfg=boot_k/grub.cfg" `
-    "boot/WCT-OS-kernel.elf=dist/WCT-OS-kernel.elf" `
-    "boot/busybox=$busybox" `
-    "boot/grub/fonts/unicode.pf2=boot_k/grub_font.pf2"
+$grubArgs = @('-O','x86_64-efi','-d',$grubModDir,'-o',$outEfi,
+    '--modules=part_gpt part_msdos fat normal multiboot2 search search_fs_file configfile all_video gfxterm font',
+    'boot/grub/grub.cfg=boot_k/grub.cfg',
+    'boot/busybox=' + $busybox,
+    'boot/grub/fonts/unicode.pf2=boot_k/grub_font.pf2')
+foreach ($m in @('720','768','900','1080','1440','1024')) {
+    $grubArgs += ('boot/WCT-' + $m + '.elf=' + (Join-Path $videoDir ('WCT-OS-kernel-' + $m + '.elf')))
+}
+& $grubExe @grubArgs
 if ($LASTEXITCODE -ne 0) { throw 'grub-mkstandalone failed' }
-
+# reset saved boot resolution to default 720p (index 0) in the fresh image
+Set-Content -LiteralPath (Join-Path $root 'boot_k\esp\WCTRES.CFG') -Value "set wct_default=0`n" -NoNewline -Encoding ascii
 # 5) build GPT + FAT32 ESP + WCTSTORE image
 $outPath = if ([System.IO.Path]::IsPathRooted($Output)) { $Output } else { Join-Path $root $Output }
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $outPath) | Out-Null

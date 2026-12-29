@@ -10,6 +10,7 @@ typedef long long i64; typedef unsigned long long size_t_k;
 #define VGA_MEM ((volatile u16 *)0xB8000)
 #include "font8x16.h"
 static u8 cur_attr;
+static void boot_status(const char *s);   /* early framebuffer boot progress (defined below) */
 static u64 fb_addr; static u32 fb_pitch, fb_w, fb_h, fb_bpp; static u8 fb_type; static int fb_cols, fb_rows;
 /* physical framebuffer mode + logical UI scaling (UI stays a comfortable size on any real monitor) */
 static u32 fb_pw, fb_ph, fb_sx, fb_sy;
@@ -22,6 +23,23 @@ static const u32 vga_rgb[16] = { 0x000000,0xAA0000,0x00AA00,0xAA5500,0x0000AA,0x
 static u32 *rt_buf; static int rt_x, rt_y, rt_w, rt_h;
 static void rt_set(u32 *buf, int x, int y, int w, int h) { rt_buf = buf; rt_x = x; rt_y = y; rt_w = w; rt_h = h; }
 static void rt_clear(void) { rt_buf = 0; }
+/* screen-space dirty-rect clip: only used while compositing a partial region to the framebuffer */
+static int fb_clip_on, fb_clip_x0, fb_clip_y0, fb_clip_x1, fb_clip_y1;
+static void fb_set_clip(int x, int y, int w, int h) {
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    int x1 = x + w, y1 = y + h;
+    if (x1 > (int)fb_w) x1 = (int)fb_w;
+    if (y1 > (int)fb_h) y1 = (int)fb_h;
+    if (x1 < x) x1 = x;
+    if (y1 < y) y1 = y;
+    fb_clip_x0 = x; fb_clip_y0 = y; fb_clip_x1 = x1; fb_clip_y1 = y1; fb_clip_on = 1;
+}
+static void fb_clear_clip(void) { fb_clip_on = 0; }
+static void fb_clip_bounds(int *x0, int *y0, int *x1, int *y1) {
+    if (fb_clip_on) { *x0 = fb_clip_x0; *y0 = fb_clip_y0; *x1 = fb_clip_x1; *y1 = fb_clip_y1; }
+    else { *x0 = 0; *y0 = 0; *x1 = (int)fb_w; *y1 = (int)fb_h; }
+}
 static inline u32 fb_mapx(u32 x) { return (u32)(((u64)x * fb_sx) >> 16); }
 static inline u32 fb_mapy(u32 y) { return (u32)(((u64)y * fb_sy) >> 16); }
 static inline u32 fb_pack(u32 rgb) {
@@ -62,6 +80,7 @@ static void fb_pixel(int x, int y, u32 rgb) {
         if (lx >= 0 && ly >= 0 && lx < rt_w && ly < rt_h) rt_buf[ly * rt_w + lx] = rgb;
         return;
     }
+    if (fb_clip_on && (x < fb_clip_x0 || y < fb_clip_y0 || x >= fb_clip_x1 || y >= fb_clip_y1)) return;
     if (!fb_addr || x < 0 || y < 0 || (u32)x >= fb_w || (u32)y >= fb_h) return;
     u32 x0 = fb_mapx((u32)x), x1 = fb_mapx((u32)x + 1);
     u32 y0 = fb_mapy((u32)y), y1 = fb_mapy((u32)y + 1);
@@ -70,6 +89,10 @@ static void fb_pixel(int x, int y, u32 rgb) {
     fb_phys_fill(x0, y0, x1, y1, fb_pack(rgb));
 }
 static u32 fb_getpx(int x, int y) {
+    if (rt_buf) {
+        int lx = x - rt_x, ly = y - rt_y;
+        if (lx >= 0 && ly >= 0 && lx < rt_w && ly < rt_h) return rt_buf[ly * rt_w + lx];
+    }
     if (!fb_addr || x < 0 || y < 0 || (u32)x >= fb_w || (u32)y >= fb_h) return 0;
     u32 px = fb_mapx((u32)x), py = fb_mapy((u32)y);
     if (px >= fb_pw) px = fb_pw - 1;
@@ -99,6 +122,13 @@ static void fb_fill(int x, int y, int w, int h, u32 rgb) {
         return;
     }
     if (!fb_addr) return;
+    if (fb_clip_on) {
+        if (x < fb_clip_x0) { w -= fb_clip_x0 - x; x = fb_clip_x0; }
+        if (y < fb_clip_y0) { h -= fb_clip_y0 - y; y = fb_clip_y0; }
+        if (x + w > fb_clip_x1) w = fb_clip_x1 - x;
+        if (y + h > fb_clip_y1) h = fb_clip_y1 - y;
+        if (w <= 0 || h <= 0) return;
+    }
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > (int)fb_w) w = (int)fb_w - x;
@@ -109,6 +139,27 @@ static void fb_fill(int x, int y, int w, int h, u32 rgb) {
     if (x1 <= x0) x1 = x0 + 1;
     if (y1 <= y0) y1 = y0 + 1;
     fb_phys_fill(x0, y0, x1, y1, fb_pack(rgb));
+}
+/* blit an off-screen RGB buffer rectangle to the screen in one pass (double-buffer strip flush) */
+static void fb_copy_rect(int x, int y, int w, int h, const u32 *src, int src_stride) {
+    if (!fb_addr || w <= 0 || h <= 0) return;
+    if (fb_bpp == 32 && fb_direct_bgrx && fb_pw == fb_w && fb_ph == fb_h) {
+        for (int j = 0; j < h; j++) {
+            int sy = y + j;
+            if (sy < 0 || sy >= (int)fb_h) continue;
+            int i0 = 0, i1 = w;
+            if (x < 0) i0 = -x;
+            if (x + w > (int)fb_w) i1 = (int)fb_w - x;
+            if (i0 >= i1) continue;
+            volatile u32 *dst = (volatile u32 *)(fb_addr + (u64)sy * fb_pitch + (u64)(x + i0) * 4);
+            const u32 *s = src + j * src_stride + i0;
+            for (int i = 0; i < i1 - i0; i++) dst[i] = s[i];
+        }
+        __asm__ volatile("mfence" ::: "memory");
+        return;
+    }
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) fb_pixel(x + i, y + j, src[j * src_stride + i]);
 }
 static void fb_glyph(int cx, int cy, u8 ch, u8 attr) {
     u32 fg = vga_rgb[attr & 15], bg = vga_rgb[(attr >> 4) & 15];
@@ -159,6 +210,28 @@ static int mm_ensure_mapped(u64 phys, u64 size) {
         }
         u64 *pd = (u64 *)(pdptp[i1] & ~0xFFFULL);
         if (!(pd[i2] & 1u)) pd[i2] = a | 0x87u;
+        __asm__ volatile("invlpg (%0)" ::"r"(a) : "memory");
+    }
+    return 1;
+}
+/* Map an MMIO range and force PCD+PWT (uncached) on the covering 2 MiB pages.
+ * The boot page tables identity-map the first 4 GiB as write-back; PCIe MMIO BARs
+ * below 4 GiB (e.g. Intel PCH xHCI/AHCI) must not be accessed through a WB mapping
+ * on real hardware, otherwise register reads/writes can stay in cache. */
+static int mm_ensure_uncached(u64 phys, u64 size) {
+    if (!mm_ensure_mapped(phys, size)) return 0;
+    u64 start = phys & ~0x1FFFFFULL;
+    u64 end = (phys + size + 0x1FFFFFULL) & ~0x1FFFFFULL;
+    u64 *p4 = (u64 *)pml4;
+    for (u64 a = start; a < end; a += 0x200000ULL) {
+        int i0 = (int)((a >> 39) & 0x1FF);
+        int i1 = (int)((a >> 30) & 0x1FF);
+        int i2 = (int)((a >> 21) & 0x1FF);
+        if (!(p4[i0] & 1u)) continue;
+        u64 *pdptp = (u64 *)(p4[i0] & ~0xFFFULL);
+        if (!(pdptp[i1] & 1u)) continue;
+        u64 *pd = (u64 *)(pdptp[i1] & ~0xFFFULL);
+        pd[i2] = (a & ~0x1FFFFFULL) | 0x9Fu;   /* P|RW|US|PWT|PCD|PS (2MiB, uncached) */
         __asm__ volatile("invlpg (%0)" ::"r"(a) : "memory");
     }
     return 1;
@@ -285,9 +358,15 @@ static void kputc_wide(int cp) {
 void kputc(char ch) {
     u8 b = (u8)ch;
     if (!gt_active && fb_addr && con_cur_armed) con_cursor_pre();
-    if (con_u8n || b >= 0xC0) {
-        if (con_u8n == 0) con_u8need = (b >= 0xF0) ? 4 : (b >= 0xE0) ? 3 : 2;
-        con_u8[con_u8n++] = b;
+    if (b >= 0x80) {   /* UTF-8 multi-byte sequence only; ASCII/control never joins a pending sequence */
+        if (b < 0xC0) {
+            if (con_u8n == 0 || con_u8n >= con_u8need) { con_u8n = 0; return; } /* stray continuation */
+            con_u8[con_u8n++] = b;
+        } else {
+            con_u8need = (b >= 0xF0) ? 4 : (b >= 0xE0) ? 3 : 2;
+            con_u8n = 0;
+            con_u8[con_u8n++] = b;
+        }
         if (con_u8n < con_u8need) return;
         u8 *p = con_u8; int cp = 0;
         if (con_u8need == 2) cp = ((p[0] & 0x1F) << 6) | (p[1] & 0x3F);
@@ -297,7 +376,7 @@ void kputc(char ch) {
         if (cp >= 0x80) kputc_wide(cp);
         return;
     }
-    if (b >= 0x80) return;   /* stray UTF-8 continuation byte */
+    con_u8n = 0;   /* an ASCII / control char cancels any unfinished sequence */
     if (gt_active) { gt_putc(ch); return; }
     if (fb_addr) {
         if (ch == '\n') { cx = 0; cy++; }
@@ -476,6 +555,7 @@ static void kbd_init(void) {
 #define K_END   0x107
 #define K_F1    0x108
 #define K_F2    0x109
+#define K_IME_TOGGLE 0x110   /* Ctrl+Space: switch English / Chinese Pinyin */
 /* ---------- PS/2 mouse module + unified input queue (polled) ---------- */
 #include "mouse.h"
 #define KEYQ 32
@@ -487,8 +567,19 @@ static int kbd_e0;
 #define EV_RESIZE 0x303
 static int ui_drag_run(int cx, int cy);   /* defined in widgets.h */
 static int ui_click_x, ui_click_y;
-static void keyq_push(int k) { if (kqn < KEYQ) { keyq[kqt] = k; kqt = (kqt + 1) % KEYQ; kqn++; } }
-static int keyq_pop(void) { int k = keyq[kqh]; kqh = (kqh + 1) % KEYQ; kqn--; return k; }
+static int ime_filter(int k);   /* defined in ime.h below */
+static int keyq_push_raw(int k) { if (kqn < KEYQ) { keyq[kqt] = k; kqt = (kqt + 1) % KEYQ; kqn++; return 1; } return 0; }
+static void keyq_push(int k) { (void)keyq_push_raw(k); }
+static int keyq_pop(void) {
+    for (;;) {
+        int k = keyq[kqh]; kqh = (kqh + 1) % KEYQ; kqn--;
+        int r = ime_filter(k);
+        if (r) return r;
+        if (kqn) continue;
+        return 0;
+    }
+}
+#include "ime.h"
 static void kbd_byte(u8 sc) {
     if (sc == 0xE0) { kbd_e0 = 1; return; }
     if (kbd_e0) {
@@ -512,6 +603,7 @@ static void kbd_byte(u8 sc) {
     if (sc == 0x3B) { keyq_push(K_F1); return; }
     if (sc == 0x3C) { keyq_push(K_F2); return; }
     if (sc == 0x38) return; /* alt */
+    if (sc == 0x39 && kbd_ctrl) { keyq_push(K_IME_TOGGLE); return; }   /* Ctrl+Space IME toggle */
     if (sc < 0x3A) {
         char c = kbd_shift ? kbd_upper[sc] : kbd_lower[sc];
         if (kbd_ctrl) {
@@ -573,6 +665,8 @@ u64 lx_mod_start = 0, lx_mod_end = 0, lx_mod_size = 0;
 static u32 mb_info_addr;
 static int mb_has_info;
 static const char *mb_bootloader = "unknown";
+static u64 mb_acpi_rsdp;
+static u8 mb_acpi_rsdp_copy[36] __attribute__((aligned(16)));
 static u64 mb_mem_total_kb;
 
 #define OS_ATTR 0x0F
@@ -580,9 +674,11 @@ static u64 mb_mem_total_kb;
 /* ---------- linux abi layer ---------- */
 #include "lxabi.h"
 #include "net.h"
+#include "net_tcp.h"     /* TCP/UDP/DNS/HTTP client stack */
 
 /* ---------- modular OS parts ---------- */
 #include "palette.h"   /* true-color UI palettes per theme */
+#include "power.h"     /* ACPI S5 power management */
 #include "shell.h"     /* wctsh: commands, completion, history, calc */
 #include "desktop.h"   /* wallpaper, icons, windows, GUI apps */
 #include "mp/mp_port.inc" /* embedded MicroPython runtime (mpy command) */
@@ -609,9 +705,9 @@ static void vga_mode3(void) {
 
 /* ---------- kernel entry ---------- */
 static void fb_setup_layout(void) {
-    /* Native 1:1 UI on any framebuffer at least 1024x768 (crisp 1920x1080/2560x1440 etc.);
+    /* Native 1:1 UI on any framebuffer at least 1024x720 (crisp 1280x720/1366x768/1920x1080 etc.);
      * only smaller panels (e.g. 800x600) use the scaled 1024x768 logical canvas. */
-    if (fb_pw >= 1024 && fb_ph >= 768) {
+    if (fb_pw >= 1024 && fb_ph >= 720) {
         fb_w = fb_pw;
         fb_h = fb_ph;
     } else if ((u64)fb_pw * 3 >= (u64)fb_ph * 4) {
@@ -629,6 +725,34 @@ static void fb_setup_layout(void) {
     if (fb_sy < 1) fb_sy = 1;
     fb_cols = (int)(fb_w / 8); fb_rows = (int)(fb_h / 16);
 }
+static int boot_ui_active, boot_ui_row;
+static void boot_text_px(int x, int y, const char *s, u32 fg) {
+    for (; *s; s++, x += 16) {
+        u8 ch = (u8)*s;
+        if (ch < 32 || ch > 126) ch = ' ';
+        const u8 *g = font8x16[ch - 32];
+        for (int r = 0; r < 16; r++) {
+            u8 bits = g[r];
+            for (int c = 0; c < 8; c++)
+                if (bits & (0x80 >> c)) fb_fill(x + c * 2, y + r * 2, 2, 2, fg);
+        }
+    }
+}
+static void boot_screen_begin(void) {
+    if (!fb_addr) return;
+    rt_buf = 0; fb_clip_on = 0;
+    fb_fill(0, 0, (int)fb_w, (int)fb_h, 0x0B1220);
+    boot_text_px(48, 40, "WCT OS 2.0", 0x7DD3FC);
+    boot_text_px(48, 78, "aqtwWCT95  /  booting...", 0x94A3B8);
+    boot_ui_active = 1; boot_ui_row = 0;
+}
+static void boot_status(const char *s) {
+    if (!boot_ui_active || boot_ui_row >= 18) return;
+    boot_text_px(48, 132 + boot_ui_row * 28, s, 0xE5E7EB);
+    boot_ui_row++;
+}
+static void boot_screen_end(void) { boot_ui_active = 0; }
+
 static void idt_setup(void) { /* own IDT: install minimal to avoid firmware leftovers */
     static u64 idt[256] __attribute__((aligned(16)));
     static struct { u16 lim; u64 base; } __attribute__((packed)) idtr;
@@ -653,6 +777,13 @@ void kernel_main(u64 magic, u64 info) {
                     if (!lx_mod_start) { lx_mod_start = ms; lx_mod_end = me; lx_mod_size = (u64)me - ms; }
                 } else if (type == 4) {
                     mb_mem_total_kb = 1024ULL + *(u32 *)(p + off + 12);
+                }
+                else if ((type == 14 || type == 15) && size >= 28) {
+                    /* ACPI old/new RSDP tags carry a copy of the RSDP structure itself */
+                    const u8 *q = p + off + 8;
+                    u32 dl = size - 8; if (dl > 36) dl = 36;
+                    for (u32 k = 0; k < dl; k++) mb_acpi_rsdp_copy[k] = q[k];
+                    mb_acpi_rsdp = (u64)mb_acpi_rsdp_copy;
                 }
                 else if (type == 8) {
                     u64 addr = *(u64 *)(p + off + 8);
@@ -688,25 +819,38 @@ void kernel_main(u64 magic, u64 info) {
     ser_s(" BPP="); ser_h(fb_bpp); ser_s(" PITCH="); ser_h(fb_pitch);
     ser_s(" RGBPOS="); ser_h(fb_rpos); ser_s(","); ser_h(fb_gpos); ser_s(","); ser_h(fb_bpos); ser_s("\\n");
     if (!fb_addr) vga_mode3();
+    boot_screen_begin();
+    boot_status("Initializing CPU / input ...");
     idt_setup();
     kbd_init();
     mouse_init();
     ms_enabled = 0;
+    boot_status("Scanning PCI / USB (xHCI) ...");
     pc_log_devices();
+    boot_status("Bringing up USB xHCI controller ...");
     {
         int uh = usb_init();
-        if (uh > 0) ser_s("USB: HID ready\\n");
+        if (uh > 0) {
+            ser_s("USB: HID ready\\n");
+            boot_status("USB: keyboard / mouse ready");
+        } else {
+            boot_status("USB: no HID yet (will keep rescanning)");
+        }
     }
     set_theme(cur_theme);
+    boot_status("Starting userland / filesystem ...");
     proc_init();
     r3_init();          /* runtime GDT/TSS/IDT, PIT 100Hz, CPL3 preemptive process slots */
     ramfs_init();
     boot_epoch = k_epoch();
     ui_wp = 0; desk_sel = 0;
     log_add("WCT OS 2.0 - Kernel 1.0 (native Multiboot2)");
+    boot_status("Mounting FAT32 /WCTUSER ...");
     store_boot_load();          /* load FAT32 /WCTUSER + accounts / theme / icon layout from disk if present */
     store_ramfs_seen = store_ramfs_hash();
+    power_probe();
     ser_s("STORE: mounted="); ser_h(store_mounted ? 1u : 0u); ser_s("\\n");
+    boot_status("Initializing network ...");
     net_init();
     if (net_kind == NIC_NONE) log_add("network: no supported wired NIC found (e1000 / RTL8139 / RTL8168-8111)");
     else if (net_ip) log_add("network: link up, DHCP lease acquired");
@@ -719,6 +863,8 @@ void kernel_main(u64 magic, u64 info) {
     wrmsr64(0xC0000082, (u64)lx_syscall_entry);
     wrmsr64(0xC0000081, ((u64)0x08) << 32);
     wrmsr64(0xC0000080, rdmsr64(0xC0000080) | 1);
+    boot_status("Starting desktop ...");
+    boot_screen_end();
     /* login screen (skipped on boot while no password is set) -> GUI desktop <-> native text terminal */
     if (!fb_addr) { run_terminal(); for (;;) __asm__ volatile("cli; hlt"); }
     int need_login = accounts_need_login();

@@ -5,7 +5,7 @@
 
 #define RAMFS_MAX 24
 #define RAMFS_NAME 32
-#define RAMFS_SIZE 2048
+#define RAMFS_SIZE 524288
 
 typedef struct {
     char name[RAMFS_NAME];
@@ -18,6 +18,15 @@ typedef struct {
 static RamFile ramfs[RAMFS_MAX];
 static int ramfs_n;
 
+static int ramfs_is_bmp_name(const char *nm) {
+    int n = 0; while (nm[n]) n++;
+    if (n < 4) return 0;
+    const char *e = nm + n - 4;
+    return e[0] == '.' && (e[1] == 'b' || e[1] == 'B') && (e[2] == 'm' || e[2] == 'M') && (e[3] == 'p' || e[3] == 'P');
+}
+static int ramfs_is_bmp(int i) {
+    return i > 0 && i < ramfs_n && !ramfs[i].is_dir && ramfs_is_bmp_name(ramfs[i].name);
+}
 /* find direct child `name` of dir (index), -1 if not found */
 static int ramfs_child(int dir, const char *name) {
     for (int i = 1; i < ramfs_n; i++)

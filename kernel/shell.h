@@ -128,9 +128,12 @@ static const CmdDesc cmd_table[] = {
     { "nano",     "[file]",           "alias of edit (terminal text editor)" },
     { "run",      "<script>",         "run a ramfs file as a shell script" },
     { "theme",    "[name]",           "list or switch theme (11 themes, e.g. theme 怀旧主题)" },
-    { "ping",     "<a.b.c.d>",         "ICMP ping an IPv4 address (e.g. ping 10.0.2.2)" },
+    { "ping",     "<host|ip>",         "ICMP ping a hostname or IPv4 address (DNS supported)" },
     { "ifconfig", "",                  "show network interface, IP, gateway and DNS" },
     { "dhcp",     "",                  "request a new IPv4 lease via DHCP" },
+    { "dns",      "<host>",            "resolve a hostname with DNS" },
+    { "http",     "<url>",             "fetch an HTTP/HTTPS URL with the built-in web client" },
+    { "wget",     "<url> [file]",      "download a URL to ramfs (default download.html)" },
     { "calc",     "<expr>",           "evaluate arithmetic: + - * / % ( )" },
     { "history",  "",                 "show command history" },
     { "log",      "[clear]",          "show or clear the activity log" },
@@ -225,6 +228,7 @@ static void update_sug(void) {
 }
 static void term_redraw(void) {
     mouse_hide();
+    con_u8n = 0;   /* drop any partial UTF-8 sequence from an interrupted redraw */
     update_sug();
     int gsl = strlen_k(sug);
 
@@ -349,21 +353,24 @@ static int read_line(void) {
         if (c == '\n') { mouse_hide(); kputc('\n'); mouse_show(); input_buf[in_len] = 0; line_prev = 0; return in_len; }
         if (c == '\b') {
             if (in_cur > 0) {
-                for (int i = in_cur - 1; i < in_len - 1; i++) input_buf[i] = input_buf[i + 1];
-                in_len--; in_cur--; input_buf[in_len] = 0; term_redraw();
+                int st = g_utf8_prev(input_buf, in_cur);
+                int k = in_cur - st;
+                for (int i = in_cur; i <= in_len - k; i++) input_buf[i - k] = input_buf[i];
+                in_len -= k; in_cur = st; input_buf[in_len] = 0; term_redraw();
             }
             continue;
         }
         if (c == K_DEL) {
             if (in_cur < in_len) {
-                for (int i = in_cur; i < in_len - 1; i++) input_buf[i] = input_buf[i + 1];
-                in_len--; input_buf[in_len] = 0; term_redraw();
+                int k = g_utf8_at(input_buf, in_cur, in_len);
+                for (int i = in_cur + k; i <= in_len; i++) input_buf[i - k] = input_buf[i];
+                in_len -= k; input_buf[in_len] = 0; term_redraw();
             }
             continue;
         }
-        if (c == K_LEFT) { if (in_cur > 0) { in_cur--; term_redraw(); } continue; }
+        if (c == K_LEFT) { if (in_cur > 0) { in_cur = g_utf8_prev(input_buf, in_cur); term_redraw(); } continue; }
         if (c == K_RIGHT) {
-            if (in_cur < in_len) { in_cur++; term_redraw(); }
+            if (in_cur < in_len) { in_cur += g_utf8_at(input_buf, in_cur, in_len); term_redraw(); }
             else if (sug[0]) { for (int i = 0; sug[i] && in_len < 250; i++) input_buf[in_len++] = sug[i]; in_cur = in_len; input_buf[in_len] = 0; term_redraw(); }
             continue;
         }
@@ -385,7 +392,7 @@ static int read_line(void) {
         }
         if (c == '\t') { complete_line(); term_redraw(); continue; }
         if (c == 12) { mouse_hide(); kclear(); print_logo(); make_prompt(); kputs(input_buf); mouse_show(); in_cur = in_len; line_prev = in_len; continue; }
-        if (c >= 32 && c <= 126) {
+        if (c >= 32 && c < 256 && c != 127) {   /* ASCII + UTF-8 bytes from IME */
             if (in_len < 250) {
                 for (int i = in_len; i >= in_cur; i--) input_buf[i + 1] = input_buf[i];
                 input_buf[in_cur] = (char)c; in_len++; in_cur++; term_redraw();
@@ -918,8 +925,8 @@ static void run_command(int n) {
         kprintf("%u\r\n", (unsigned)(next_rand() % (u64)max));
     }
     else if (!strcmp_k(c, "uptime")) { kprintf("up %llu seconds\r\n", uptime_sec()); }
-    else if (!strcmp_k(c, "reboot")) { store_sync(); kputs("rebooting...\r\n"); for (int i = 0; i < 1000000; i++) __asm__ volatile("pause"); outb(0x64, 0xFE); }
-    else if (!strcmp_k(c, "poweroff") || !strcmp_k(c, "halt")) { store_sync(); kputs("powering off...\r\n"); outw(0x604, 0x2000); outw(0xB004, 0x2000); for (;;) __asm__ volatile("cli; hlt"); }
+    else if (!strcmp_k(c, "reboot")) { store_sync(); kputs("rebooting...\r\n"); for (int i = 0; i < 1000000; i++) __asm__ volatile("pause"); reboot_system(); }
+    else if (!strcmp_k(c, "poweroff") || !strcmp_k(c, "halt")) { store_sync(); kputs("powering off...\r\n"); power_off_system(); for (;;) __asm__ volatile("cli; hlt"); }
     else if (!strcmp_k(c, "desk") || !strcmp_k(c, "gui")) {
         if (gt_active) shell_leave = 1;                  /* close the GUI terminal -> desktop */
         else { mode_request = 1; shell_leave = 1; }      /* native text terminal -> desktop */
@@ -929,16 +936,12 @@ static void run_command(int n) {
         else kputs("已经在原生文本终端 (native terminal) 中，输入 desk 返回桌面\r\n");
     }
     else if (!strcmp_k(c, "ping")) {
-        if (nt < 2) { kputs("usage: ping a.b.c.d   (numeric IPv4; DNS not supported)\r\n"); return; }
-        u32 dst = 0; int ok = 1, part = 0, dot = 0;
-        for (const char *q = tok[1]; *q; q++) {
-            if (*q == '.') { if (dot >= 3) { ok = 0; break; } dst = (dst << 8) | (u32)(part & 255); part = 0; dot++; }
-            else if (*q >= '0' && *q <= '9') { part = part * 10 + (*q - '0'); if (part > 255) ok = 0; }
-            else { ok = 0; break; }
-        }
-        if (dot != 3 || !ok) { kprintf("ping: 无效的 IPv4 地址: %s\r\n", tok[1]); return; }
-        dst = (dst << 8) | (u32)(part & 255);
-        if (net_kind == NIC_NONE) { kputs("ping: 未找到受支持的有线网卡 (e1000 / RTL8139 / RTL8168-8111)\r\n"); return; }
+        if (nt < 2) { kputs("usage: ping <host|a.b.c.d>   (DNS supported)\r\n"); return; }
+        u32 dst = 0;
+        if (net_kind == NIC_NONE) { kputs("ping: 未找到受支持的网卡 (e1000 / RTL8139 / RTL8168-8111 / USB 网卡)\r\n"); return; }
+        if (!net_ip) { kputs("ping: 本机尚未获得 IP，正在尝试 DHCP...\r\n"); net_dhcp(); }
+        if (!net_ip) { kputs("ping: 没有 IP 地址（可尝试 dhcp，或检查网线/WiFi 配置）\r\n"); return; }
+        if (!net_dns_resolve(tok[1], &dst)) { kprintf("ping: 无法解析主机名: %s\r\n", tok[1]); return; }
         if (!net_ip) { kputs("ping: 本机尚未获得 IP，正在尝试 DHCP...\r\n"); net_dhcp(); }
         if (!net_ip) { kputs("ping: 没有 IP 地址（可尝试 dhcp，或检查网线/IP 配置）\r\n"); return; }
         kprintf("正在 Ping %s 具有 32 字节的数据:\r\n", tok[1]);
@@ -956,20 +959,53 @@ static void run_command(int n) {
         if (recv) kprintf("往返行程的估计时间(以毫秒为单位): 最短 = %u ms，最长 = %u ms\r\n", best, worst);
     }
     else if (!strcmp_k(c, "ifconfig") || !strcmp_k(c, "ip")) {
-        const char *dn = net_kind == NIC_E1000 ? "Intel e1000 (82540EM/82541/82545/82574L/82583/I217/I219)" : net_kind == NIC_RTL8139 ? "Realtek RTL8139 (10EC:8139)" : net_kind == NIC_R8169 ? "Realtek RTL8168/8111 (RTL8x, 10EC:8168+)" : "(none)";
+        const char *dn = net_kind == NIC_E1000 ? "Intel e1000 (82540EM/82541/82545/82574L/82583/I217/I219)" : net_kind == NIC_RTL8139 ? "Realtek RTL8139 (10EC:8139)" : net_kind == NIC_R8169 ? "Realtek RTL8168/8111 (RTL8x, 10EC:8168+)" : net_kind == NIC_USB ? "USB Ethernet (CDC ECM / RTL8152-8157 / ASIX)" : "(none)";
         kprintf("eth0: %s\r\n", dn);
         kprintf("      MAC %02X:%02X:%02X:%02X:%02X:%02X\r\n", net_mac[0], net_mac[1], net_mac[2], net_mac[3], net_mac[4], net_mac[5]);
         if (net_ip) {
             kprintf("      IP  %u.%u.%u.%u  mask %u.%u.%u.%u\r\n", net_ip >> 24, (net_ip >> 16) & 255, (net_ip >> 8) & 255, net_ip & 255, net_mask >> 24, (net_mask >> 16) & 255, (net_mask >> 8) & 255, net_mask & 255);
             kprintf("      GW  %u.%u.%u.%u  DNS %u.%u.%u.%u\r\n", net_gw >> 24, (net_gw >> 16) & 255, (net_gw >> 8) & 255, net_gw & 255, net_dns >> 24, (net_dns >> 16) & 255, (net_dns >> 8) & 255, net_dns & 255);
         } else kputs("      IP  未配置 (运行 dhcp 获取)\r\n");
-        kputs("      WiFi: USB RTL8192FU 需要 xHCI + 固件 + WPA，本版本未实现无线驱动\r\n");
+        kputs("      WiFi: 当前仅支持有线，RTL8192FU/WiFi 驱动尚未启用\r\n");
     }
     else if (!strcmp_k(c, "dhcp")) {
-        if (net_kind == NIC_NONE) { kputs("dhcp: 未找到受支持的有线网卡\r\n"); return; }
+        if (net_kind == NIC_NONE) { kputs("dhcp: 未找到受支持的网卡\r\n"); return; }
         kputs("dhcp: sending DHCPDISCOVER...\r\n");
         if (net_dhcp()) kprintf("dhcp: bound IP %u.%u.%u.%u gw %u.%u.%u.%u\r\n", net_ip >> 24, (net_ip >> 16) & 255, (net_ip >> 8) & 255, net_ip & 255, net_gw >> 24, (net_gw >> 16) & 255, (net_gw >> 8) & 255, net_gw & 255);
         else kputs("dhcp: 超时：未收到 DHCP 服务器响应\r\n");
+    }
+    else if (!strcmp_k(c, "dns")) {
+        if (nt < 2) { kputs("usage: dns <host>\r\n"); return; }
+        u32 dip = 0;
+        if (net_dns_resolve(tok[1], &dip)) kprintf("%s -> %u.%u.%u.%u\r\n", tok[1], dip >> 24, (dip >> 16) & 255, (dip >> 8) & 255, dip & 255);
+        else kprintf("dns: 解析失败: %s\r\n", tok[1]);
+    }
+    else if (!strcmp_k(c, "http") || !strcmp_k(c, "wget")) {
+        if (nt < 2) { kputs("usage: http <url>  |  wget <url> [file]\r\n"); return; }
+        char err[64];
+        int st = net_http_get(tok[1], net_web_buf, (int)sizeof(net_web_buf), &net_web_len, err, (int)sizeof(err));
+        if (st > 0) {
+            kprintf("HTTP %d, %d bytes\r\n", st, net_web_len);
+            if (!strcmp_k(c, "http")) {
+                int show = net_web_len; if (show > 1200) show = 1200;
+                int line = 0;
+                for (int i = 0; i < show; i++) {
+                    char ch = net_web_buf[i];
+                    if (ch == '\n') { kputs("\r\n"); line = 0; }
+                    else if (ch == '\r') continue;
+                    else { kputc(ch); if (++line > 120) { kputs("\r\n"); line = 0; } }
+                }
+                if (show) kputs("\r\n");
+            } else {
+                const char *fn = nt > 2 ? tok[2] : "download.html";
+                int cp = net_web_len; if (cp > RAMFS_SIZE - 1) cp = RAMFS_SIZE - 1;
+                ramfs_set_child(0, fn, net_web_buf, cp, cur_uid);
+                store_dirty = 1;
+                kprintf("已保存到 %s (%d 字节)\r\n", fn, cp);
+            }
+        } else {
+            kprintf("http: 失败 (%d: %s)\r\n", st, err);
+        }
     }
     else if (!strcmp_k(c, "mpy")) { mpy_cmd(cmd_raw); }
     else if (!strcmp_k(c, "ring3")) {

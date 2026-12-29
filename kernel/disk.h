@@ -249,6 +249,7 @@ static void dk_init(void) {
                     pc_enable((u8)bus, (u8)dev, (u8)fn);
                     u64 abar = pc_bar_mem((u8)bus, (u8)dev, (u8)fn, 0x24);
                     if (abar) {
+                        (void)mm_ensure_uncached(abar, 0x10000ULL);
                         int n = dk_ahci_init(abar);
                         ser_s("AHCI: abar="); ser_h(abar); ser_s(" ports="); ser_h((u64)(n > 0 ? n : 0)); ser_s("\\n");
                         if (n > 0) {

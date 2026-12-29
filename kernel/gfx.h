@@ -1,7 +1,8 @@
 /* WCT-OS true-color graphics helpers (framebuffer drawing primitives) */
 #ifndef WCT_GFX_H
 #define WCT_GFX_H
-#include "zhfont.h"   /* 16x16 CJK bitmap font (583 glyphs, UTF-8 decoded at draw time) */
+#include "font8x16_aa.h"
+#include "zhfont.h"   /* 16x16 CJK antialiased 4-bit alpha glyphs */
 
 #define g_rgb(r,g,b) ((((u32)(r) & 255) << 16) | (((u32)(g) & 255) << 8) | ((u32)(b) & 255))
 static u32 mixc(u32 a, u32 b, int t) {
@@ -71,14 +72,22 @@ static void g_line(int x0, int y0, int x1, int y1, u32 c, int th) {
         if (e2 < dx) { err += dx; y0 += sy; }
     }
 }
-/* true-color 8x16 text */
+/* antialiased 8x16 text */
+static void g_blend_a(int x, int y, u32 fg, unsigned a) {
+    if (!a) return;
+    u32 bg = fb_getpx(x, y);
+    fb_pixel(x, y, mixc(bg, fg, (int)a * 17));
+}
 static void g_char(int x, int y, u8 ch, u32 fg) {
     if (ch < 32 || ch > 126) ch = ' ';
-    const u8 *g = font8x16[ch - 32];
+    const u8 *g = font8x16_aa[ch - 32];
     for (int r = 0; r < 16; r++) {
-        u8 bits = g[r];
-        if (!bits) continue;
-        for (int c = 0; c < 8; c++) if (bits & (0x80 >> c)) fb_pixel(x + c, y + r, fg);
+        for (int c = 0; c < 8; c += 2) {
+            u8 v = g[r * 4 + c / 2];
+            unsigned a0 = v >> 4, a1 = v & 15;
+            if (a0) g_blend_a(x + c, y + r, fg, a0);
+            if (a1) g_blend_a(x + c + 1, y + r, fg, a1);
+        }
     }
 }
 static void g_char_bg(int x, int y, u8 ch, u32 fg, u32 bg) {
@@ -100,12 +109,14 @@ static int g_uwidth(int cp) { return cp < 0x80 ? 8 : 16; }
 static void g_wide16(int x, int y, int cp, u32 fg) {
     int idx = zh_lookup((unsigned short)cp);
     if (idx < 0) { g_char(x + 4, y, '?', fg); return; }
-    const unsigned char *b = zh_bits[idx];
-    for (int r = 0; r < 16; r++) {
-        unsigned bits = ((unsigned)b[r * 2] << 8) | b[r * 2 + 1];
-        if (!bits) continue;
-        for (int c = 0; c < 16; c++) if (bits & (0x8000u >> c)) fb_pixel(x + c, y + r, fg);
-    }
+    const unsigned char *g = &zh_aa[idx * 128];
+    for (int r = 0; r < 16; r++)
+        for (int c = 0; c < 16; c += 2) {
+            u8 v = g[r * 8 + c / 2];
+            unsigned a0 = v >> 4, a1 = v & 15;
+            if (a0) g_blend_a(x + c, y + r, fg, a0);
+            if (a1) g_blend_a(x + c + 1, y + r, fg, a1);
+        }
 }
 static void g_chr(int x, int y, int cp, u32 fg) {
     if (cp < 0x80) g_char(x, y, (u8)cp, fg);
@@ -123,6 +134,41 @@ static void g_text(int x, int y, const char *s, u32 fg) {
 static void g_text_s(int x, int y, const char *s, u32 fg, u32 sh) {
     g_text(x + 1, y + 1, s, sh);
     g_text(x, y, s, fg);
+}
+static int g_u8_clen(unsigned char c) {
+    if (c < 0x80) return 1;
+    if ((c & 0xE0) == 0xC0) return 2;
+    if ((c & 0xF0) == 0xE0) return 3;
+    if ((c & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+/* remove one UTF-8 character from the end of a NUL-terminated editing buffer */
+static void g_utf8_back(char *buf, int *n) {
+    if (*n <= 0) return;
+    int p = *n - 1;
+    while (p > 0 && ((unsigned char)buf[p] & 0xC0) == 0x80) p--;
+    *n = p;
+    buf[p] = 0;
+}
+/* index of the start of the UTF-8 char immediately before byte position p */
+static int g_utf8_prev(const char *buf, int p) {
+    if (p <= 0) return 0;
+    p--;
+    while (p > 0 && ((unsigned char)buf[p] & 0xC0) == 0x80) p--;
+    return p;
+}
+/* bytes of the UTF-8 char starting at p, clamped to len */
+static int g_utf8_at(const char *buf, int p, int len) {
+    if (p >= len) return 0;
+    int k = g_u8_clen((unsigned char)buf[p]);
+    if (p + k > len) k = len - p;
+    return k;
+}
+/* encode Unicode codepoint to UTF-8; returns byte count */
+static int g_utf8_enc(int cp, char *out) {
+    if (cp < 0x80) { out[0] = (char)cp; return 1; }
+    if (cp < 0x800) { out[0] = (char)(0xC0 | (cp >> 6)); out[1] = (char)(0x80 | (cp & 63)); return 2; }
+    out[0] = (char)(0xE0 | (cp >> 12)); out[1] = (char)(0x80 | ((cp >> 6) & 63)); out[2] = (char)(0x80 | (cp & 63)); return 3;
 }
 static int g_len(const char *s) {
     int w = 0;

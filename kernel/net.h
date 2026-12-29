@@ -21,7 +21,7 @@ static void pci_wr(u8 bus, u8 dev, u8 fn, u8 off, u32 v) {
 }
 
 /* ---- interface state ---- */
-enum { NIC_NONE = 0, NIC_E1000, NIC_RTL8139, NIC_R8169 };
+enum { NIC_NONE = 0, NIC_E1000, NIC_RTL8139, NIC_R8169, NIC_USB };
 static int net_kind;
 static u8  net_mac[6];
 static int net_up;
@@ -40,21 +40,49 @@ static u32 net_ms(void) { return net_tsc_ms ? (u32)(nt_rdtsc() / net_tsc_ms) : 0
 #define E1000_TX_N 16
 struct __attribute__((packed)) e1000_rxd { u64 addr; u16 len; u16 csum; u8 status; u8 err; u16 spec; };
 struct __attribute__((packed)) e1000_txd { u64 addr; u16 len; u8 cso; u8 cmd; u8 status; u8 css; u16 spec; };
-static struct e1000_rxd e1000_rx[E1000_RX_N] __attribute__((aligned(16)));
-static struct e1000_txd e1000_tx[E1000_TX_N] __attribute__((aligned(16)));
+static struct e1000_rxd e1000_rx[E1000_RX_N] __attribute__((aligned(4096)));
+static struct e1000_txd e1000_tx[E1000_TX_N] __attribute__((aligned(4096)));
 static u8 e1000_rxbuf[E1000_RX_N][2048] __attribute__((aligned(16)));
 static u8 e1000_txbuf[E1000_TX_N][1600] __attribute__((aligned(16)));
 static u64 e1000_mmio;
 static int e1000_rxcur, e1000_txcur;
+static int e1000_ext;   /* 1 = e1000e extended RX descriptors (82574/I217/I219) */
+
+/* Intel e1000e family device IDs (extended RX descriptor writeback at offset 8). */
+static int e1000_is_ext(u16 did) {
+    switch (did) {
+    case 0x10D3: case 0x150C:                         /* 82574L, 82583V */
+    case 0x153A: case 0x153B:                         /* I217-LM / I217-V */
+    case 0x1559: case 0x155A:                         /* I218-LM / I218-V */
+    case 0x15A0: case 0x15A1: case 0x15A2: case 0x15A3:
+    case 0x15B8: case 0x15BC: case 0x15BD: case 0x15D6: case 0x15D8:
+    case 0x15E0: case 0x15E1: case 0x15E2: case 0x15E3: case 0x15F4:
+    case 0x0D4C: case 0x0D4D: case 0x0D4E: case 0x0D4F:  /* Comet Lake I219 LM10/11/12, V10/11/12 */
+    case 0x0D53: case 0x0D55: case 0x0DC8:
+    case 0x1A1D: case 0x1A1E: case 0x1A1F:
+    case 0x550A: case 0x550B: case 0x550C: case 0x550D: case 0x550E: case 0x550F: case 0x5510: case 0x5511:
+    case 0x57A0: case 0x57A1: case 0x57B3: case 0x57B4: case 0x57B7: case 0x57B8: case 0x57B9: case 0x57BA:
+        return 1;
+    default:
+        return 0;
+    }
+}
 
 static int e1000_init(u8 bus, u8 dev, u8 fn) {
     u32 bar = pci_rd(bus, dev, fn, 0x10) & ~0xFu;
     if (!bar) return 0;
+    u16 did = (u16)(pci_rd(bus, dev, fn, 0x00) >> 16);
+    e1000_ext = e1000_is_ext(did);
     pci_wr(bus, dev, fn, 0x04, pci_rd(bus, dev, fn, 0x04) | 0x6);   /* MEM + bus master */
+    (void)mm_ensure_uncached((u64)bar, 0x20000ULL);
     e1000_mmio = bar;
     net_wr32(e1000_mmio, 0x00D8, 0xFFFFFFFFu);                      /* IMC: no interrupts */
+    /* stop RX/TX before reprogramming rings (required by I219/e1000e) */
+    net_wr32(e1000_mmio, 0x0100, 0); net_wr32(e1000_mmio, 0x0400, 0);
+    for (volatile int i = 0; i < 200000; i++) __asm__ volatile("pause");
     net_wr32(e1000_mmio, 0x0000, net_rd32(e1000_mmio, 0x0000) | (1u << 26));
     for (volatile int i = 0; i < 1000000; i++) if (!(net_rd32(e1000_mmio, 0x0000) & (1u << 26))) break;
+    net_wr32(e1000_mmio, 0x0000, (net_rd32(e1000_mmio, 0x0000) & ~(1u << 26)) | (1u << 6)); /* SLU: link up */
     net_wr32(e1000_mmio, 0x00D8, 0xFFFFFFFFu);
     u32 ral = net_rd32(e1000_mmio, 0x5400), rah = net_rd32(e1000_mmio, 0x5404);
     u16 ew[3] = {0,0,0};
@@ -74,21 +102,33 @@ static int e1000_init(u8 bus, u8 dev, u8 fn) {
     net_wr32(e1000_mmio, 0x5400, (u32)net_mac[0] | ((u32)net_mac[1] << 8) | ((u32)net_mac[2] << 16) | ((u32)net_mac[3] << 24));
     net_wr32(e1000_mmio, 0x5404, 0x80000000u | net_mac[4] | ((u32)net_mac[5] << 8));
     net_wr32(e1000_mmio, 0x0100, 0); net_wr32(e1000_mmio, 0x0400, 0);
-    for (int i = 0; i < E1000_RX_N; i++) { e1000_rx[i].addr = (u64)(u64)e1000_rxbuf[i]; e1000_rx[i].status = 0; }
+    for (int i = 0; i < E1000_RX_N; i++) {
+        e1000_rx[i].addr = (u64)(u64)e1000_rxbuf[i];
+        e1000_rx[i].len = 0; e1000_rx[i].csum = 0; e1000_rx[i].status = 0; e1000_rx[i].err = 0; e1000_rx[i].spec = 0;
+    }
     net_wr32(e1000_mmio, 0x2800, (u32)(u64)e1000_rx);
     net_wr32(e1000_mmio, 0x2804, (u32)((u64)e1000_rx >> 32));
     net_wr32(e1000_mmio, 0x2808, sizeof(e1000_rx));
     net_wr32(e1000_mmio, 0x2810, 0); net_wr32(e1000_mmio, 0x2818, E1000_RX_N - 1);
     e1000_rxcur = 0;
+    if (e1000_ext) {
+        /* Extended RX status mode used by e1000e (82574L / I217 / I218 / I219):
+         * RFCTL.EXTEN = 0x5008 bit15 (0x8000); RXDCTL.ENABLE (bit25) */
+        net_wr32(e1000_mmio, 0x5008, net_rd32(e1000_mmio, 0x5008) | 0x00008000u);
+        net_wr32(e1000_mmio, 0x2828, (1u << 25) | (1u << 8) | 0x1Fu);
+    }
     net_wr32(e1000_mmio, 0x0100, (1u << 1) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 15) | (1u << 26));
+    net_wr32(e1000_mmio, 0x2818, E1000_RX_N - 1);   /* kick RX tail after RCTL.EN */
     for (int i = 0; i < E1000_TX_N; i++) e1000_tx[i].status = 1;
     net_wr32(e1000_mmio, 0x3800, (u32)(u64)e1000_tx);
     net_wr32(e1000_mmio, 0x3804, (u32)((u64)e1000_tx >> 32));
     net_wr32(e1000_mmio, 0x3808, sizeof(e1000_tx));
     net_wr32(e1000_mmio, 0x3810, 0); net_wr32(e1000_mmio, 0x3818, 0);
     e1000_txcur = 0;
+    if (e1000_ext) net_wr32(e1000_mmio, 0x3828, (1u << 25) | (1u << 8) | 0x1Fu);
     net_wr32(e1000_mmio, 0x0410, 0x0060200Au);
-    net_wr32(e1000_mmio, 0x0400, (1u << 1) | (1u << 3) | (0x10u << 4) | (0x40u << 12));
+    net_wr32(e1000_mmio, 0x0400, (1u << 1) | (1u << 3) | (0x10u << 4) | (0x40u << 12) | (e1000_ext ? (1u << 24) : 0u));
+    ser_s("E1000: did="); ser_h((u64)did); ser_s(" ext="); ser_h((u64)e1000_ext); ser_s("\\n");
     net_kind = NIC_E1000;
     return 1;
 }
@@ -96,26 +136,44 @@ static int e1000_send(const u8 *p, int len) {
     if (len > 1514) return 0;
     for (int i = 0; i < E1000_TX_N; i++) {
         int t = (e1000_txcur + i) % E1000_TX_N;
-        if (e1000_tx[t].status & 1) {
+        if (((volatile struct e1000_txd *)&e1000_tx[t])->status & 1) {
             for (int k = 0; k < len; k++) e1000_txbuf[t][k] = p[k];
             if (len < 60) { for (int k = len; k < 60; k++) e1000_txbuf[t][k] = 0; len = 60; }
             e1000_tx[t].addr = (u64)e1000_txbuf[t]; e1000_tx[t].len = (u16)len;
             e1000_tx[t].cmd = 0x0B; e1000_tx[t].status = 0;
             e1000_txcur = (t + 1) % E1000_TX_N;
             net_wr32(e1000_mmio, 0x3818, (u32)e1000_txcur);
-            for (volatile int w = 0; w < 1000000 && !(e1000_tx[t].status & 1); w++) {}
+            for (volatile int w = 0; w < 1000000 && !(((volatile struct e1000_txd *)&e1000_tx[t])->status & 1); w++) {}
             return 1;
         }
     }
     return 0;
 }
 static int e1000_recv(u8 *out, int *len) {
-    struct e1000_rxd *d = &e1000_rx[e1000_rxcur];
-    if (!(d->status & 1)) return 0;
-    int n = d->len; if (n > 1600) n = 1600;
-    if (d->err) n = 0;
-    for (int i = 0; i < n; i++) out[i] = e1000_rxbuf[e1000_rxcur][i];
-    d->status = 0; d->err = 0;
+    volatile struct e1000_rxd *d = (volatile struct e1000_rxd *)&e1000_rx[e1000_rxcur];
+    int n = 0;
+    if (e1000_ext) {
+        /* e1000e extended RX writeback: status_error at +8 (DD bit0, EOP bit1), length at +12 */
+        volatile u32 *stp = (volatile u32 *)((volatile u8 *)d + 8);
+        u32 st = *stp;
+        if (!(st & 1u)) return 0;
+        n = (int)(*(volatile u16 *)((volatile u8 *)d + 12));
+        if (!(st & 2u)) n = 0;               /* not end of packet -> drop */
+        if (st & 0x97000000u) n = 0;         /* CE|SE|SEQ|CXE|RXE frame errors are bits 24..31 */
+        if (n > 1600) n = 1600;
+        volatile u8 *src = (volatile u8 *)e1000_rxbuf[e1000_rxcur];
+        for (int i = 0; i < n; i++) out[i] = src[i];
+        /* hardware overwrote the whole descriptor; restore buffer address and clear status */
+        for (int k = 0; k < 16; k++) ((volatile u8 *)d)[k] = 0;
+        d->addr = (u64)e1000_rxbuf[e1000_rxcur];
+    } else {
+        if (!(d->status & 1)) return 0;
+        n = d->len; if (n > 1600) n = 1600;
+        if (d->err) n = 0;
+        volatile u8 *src = (volatile u8 *)e1000_rxbuf[e1000_rxcur];
+        for (int i = 0; i < n; i++) out[i] = src[i];
+        d->status = 0; d->err = 0;
+    }
     net_wr32(e1000_mmio, 0x2818, (u32)e1000_rxcur);
     e1000_rxcur = (e1000_rxcur + 1) % E1000_RX_N;
     *len = n; return n > 0;
@@ -135,7 +193,7 @@ static int r8139_init(u8 bus, u8 dev, u8 fn) {
     for (int i = 0; i < 6; i++) net_mac[i] = nt_i8(r8139_io + i);
     nt_o8(r8139_io + 0x3C, 0);                       /* IMR */
     nt_o32(r8139_io + 0x30, (u32)(u64)r8139_rxbuf);  /* RBSTART */
-    nt_o8(r8139_io + 0x44, 0x0E);                    /* RCR: AB|AM|APM, 8K+16 */
+    nt_o8(r8139_io + 0x44, 0x0F);                    /* RCR: AAP|AB|AM|APM, 8K+16 */
     nt_o8(r8139_io + 0x37, 0x0C);                    /* RE|TE */
     r8139_rxoff = 0; r8139_txcur = 0; net_kind = NIC_RTL8139;
     return 1;
@@ -181,6 +239,7 @@ static int r8169_init(u8 bus, u8 dev, u8 fn) {
     if (!mm) { mm = pci_rd(bus, dev, fn, 0x10) & ~0xFu; }
     if (!mm) return 0;
     pci_wr(bus, dev, fn, 0x04, pci_rd(bus, dev, fn, 0x04) | 0x6);
+    (void)mm_ensure_uncached(mm, 0x1000ULL);
     r8169_mmio = mm;
     for (int i = 0; i < 6; i++) net_mac[i] = *(volatile u8 *)(mm + i);
     net_wr32(mm, 0x37, 0x10); for (volatile int i = 0; i < 1000000 && (net_rd32(mm, 0x37) & 0x10); i++) {}
@@ -227,12 +286,14 @@ static int net_send(const u8 *p, int len) {
     if (net_kind == NIC_E1000) return e1000_send(p, len);
     if (net_kind == NIC_RTL8139) return r8139_send(p, len);
     if (net_kind == NIC_R8169) return r8169_send(p, len);
+    if (net_kind == NIC_USB) return usb_net_send(p, len);
     return 0;
 }
 static int net_hw_recv(u8 *out, int *len) {
     if (net_kind == NIC_E1000) return e1000_recv(out, len);
     if (net_kind == NIC_RTL8139) return r8139_recv(out, len);
     if (net_kind == NIC_R8169) return r8169_recv(out, len);
+    if (net_kind == NIC_USB) return usb_net_recv(out, len);
     return 0;
 }
 
@@ -265,6 +326,9 @@ fill:
 
 static int ping_wait, ping_id, ping_seq, ping_got;
 static u32 ping_from;
+static void netstack_udp_input(u32 src, u32 dst, const u8 *ud, int ul);
+static void netstack_tcp_input(u32 src, u32 dst, const u8 *ip, const u8 *th, int tl);
+static void netstack_poll(void);
 static int dhcp_state; static u32 dhcp_offer_ip, dhcp_srv, dhcp_mask, dhcp_gw, dhcp_dns;
 
 static void net_send_arp_request(u32 ip) {
@@ -300,8 +364,8 @@ static void net_rx_frame(const u8 *p, int n) {
     u8 proto = p[23];
     if (proto == 1) {
         const u8 *ic = p + 14 + ihl; int icl = n - 14 - ihl;
-        if (icl < 8 || ic[0] != 8) return;
-        if (ping_wait && src == ping_from && net_rd16(ic + 4) == (u16)ping_id && net_rd16(ic + 6) == (u16)ping_seq) { ping_got = 1; return; }
+        if (icl < 8) return;
+        if (ic[0] == 0 && ping_wait && src == ping_from && net_rd16(ic + 4) == (u16)ping_id && net_rd16(ic + 6) == (u16)ping_seq) { ping_got = 1; return; }
         if (dst == net_ip && ic[0] == 8) {          /* answer incoming echo request */
             u8 r[1600]; int tot = 14 + ihl + icl; if (tot > 1500) tot = 1500;
             for (int i = 0; i < tot; i++) r[i] = 0;
@@ -319,28 +383,32 @@ static void net_rx_frame(const u8 *p, int n) {
         const u8 *ud = p + 14 + ihl; int ul = n - 14 - ihl;
         int sp = net_rd16(ud), dp = net_rd16(ud + 2);
         const u8 *dh = ud + 8; int dl = ul - 8;
-        if (sp == 67 && dp == 68 && dl >= 240 && dh[0] == 99 && dh[1] == 130 && dh[2] == 83 && dh[3] == 99) {
-            u8 op = dh[16]; u32 yi = net_rd32b(dh + 16 + 0x10);
-            u8 mp = 0, mg = 0, md = 0, ms = 0;
-            for (int o = 240; o < dl;) {
-                u8 c = dh[o]; if (c == 0) break; if (c == 255) break;
-                int l = dh[o + 1]; if (l < 2 || o + l > dl) break;
-                if (c == 1 && l >= 4) { dhcp_mask = net_rd32b(dh + o + 2); mp = 1; }
-                else if (c == 3 && l >= 4) { dhcp_gw = net_rd32b(dh + o + 2); mg = 1; }
-                else if (c == 6 && l >= 4) { dhcp_dns = net_rd32b(dh + o + 2); md = 1; }
-                else if (c == 54 && l >= 4) { dhcp_srv = net_rd32b(dh + o + 2); ms = 1; }
-                o += l;
+        if (sp == 67 && dp == 68 && dl >= 240 && dh[236] == 99 && dh[237] == 130 && dh[238] == 83 && dh[239] == 99) {
+            u8 op = dh[0]; u32 yi = net_rd32b(dh + 16);
+            u8 msgtype = 0;
+            for (int o = 240; o + 1 < dl;) {
+                u8 c = dh[o]; if (c == 0) { o++; continue; } if (c == 255) break;
+                int l = dh[o + 1]; if (o + 2 + l > dl) break;
+                if (c == 53 && l >= 1) msgtype = dh[o + 2];
+                else if (c == 1 && l >= 4) dhcp_mask = net_rd32b(dh + o + 2);
+                else if (c == 3 && l >= 4) dhcp_gw = net_rd32b(dh + o + 2);
+                else if (c == 6 && l >= 4) dhcp_dns = net_rd32b(dh + o + 2);
+                else if (c == 54 && l >= 4) dhcp_srv = net_rd32b(dh + o + 2);
+                o += 2 + l;
             }
-            (void)mp; (void)mg; (void)md; (void)ms;
-            if (op == 2 && dhcp_state == 1) { dhcp_offer_ip = yi; dhcp_state = 2; }
-            else if (op == 5 && dhcp_state == 3) { if (yi) net_ip = yi; dhcp_state = 4; }
+            if (op == 2 && msgtype == 2 && dhcp_state == 1) { dhcp_offer_ip = yi; dhcp_state = 2; }
+            else if (op == 2 && msgtype == 5 && dhcp_state == 3) { if (yi) net_ip = yi; dhcp_state = 4; }
         }
+        netstack_udp_input(src, dst, ud, ul);
+    } else if (proto == 6 && n >= 14 + ihl + 20 && dst == net_ip) {
+        netstack_tcp_input(src, dst, p + 14, p + 14 + ihl, n - 14 - ihl);
     }
 }
 
 static int net_poll(void) {
-    int got = 0, len = 0;
-    while (net_hw_recv(net_pkt, &len)) { net_rx_frame(net_pkt, len); got = 1; len = 0; }
+    int got = 0, len = 0, budget = 128;
+    while (budget-- > 0 && net_hw_recv(net_pkt, &len)) { net_rx_frame(net_pkt, len); got = 1; len = 0; }
+    netstack_poll();
     return got;
 }
 
@@ -353,7 +421,7 @@ static void net_send_dhcp(int msg) {
     net_wr32b(ip + 12, msg == 3 ? net_ip : 0); net_wr32b(ip + 16, 0xFFFFFFFFu);
     net_wr16(ip + 10, net_csum(ip, 20));
     u8 *ud = ip + 20; net_wr16(ud, 68); net_wr16(ud + 2, 67); net_wr16(ud + 4, 308);
-    u8 *dh = ud + 8; dh[0] = 1; dh[1] = 1; dh[2] = 6; net_wr32b(dh + 4, 0x12345678u); net_wr32b(dh + 8, 0);
+    u8 *dh = ud + 8; dh[0] = 1; dh[1] = 1; dh[2] = 6; net_wr32b(dh + 4, 0x12345678u); net_wr32b(dh + 8, 0); dh[10] = 0x80; /* broadcast flag */
     net_wr32b(dh + 12, 0); net_wr32b(dh + 16, 0);
     for (int i = 0; i < 6; i++) dh[28 + i] = net_mac[i];
     dh[236] = 99; dh[237] = 130; dh[238] = 83; dh[239] = 99;
@@ -369,7 +437,7 @@ static void net_send_dhcp(int msg) {
 static int net_dhcp(void) {
     dhcp_state = 1; dhcp_srv = 0; dhcp_mask = 0; dhcp_gw = 0; dhcp_dns = 0;
     net_send_dhcp(1);
-    if (net_kind == NIC_E1000) { ser_s("TX tdh="); ser_h(net_rd32(e1000_mmio, 0x3810)); ser_s(" tdt="); ser_h(net_rd32(e1000_mmio, 0x3818)); ser_s(" st="); ser_h(e1000_tx[0].status); ser_s(" rdh="); ser_h(net_rd32(e1000_mmio, 0x2810)); ser_s(" rst="); ser_h(e1000_rx[0].status); ser_s(" rctl="); ser_h(net_rd32(e1000_mmio, 0x0100)); ser_s(" status="); ser_h(net_rd32(e1000_mmio, 0x0008)); ser_s(" rdbal="); ser_h(net_rd32(e1000_mmio, 0x2800)); ser_s(" rdlen="); ser_h(net_rd32(e1000_mmio, 0x2808)); ser_s(" d0="); ser_h(e1000_rx[0].addr); ser_s(" icr="); ser_h(net_rd32(e1000_mmio, 0x00C0)); ser_s("\\n"); }
+    if (net_kind == NIC_E1000) { ser_s("TX tdh="); ser_h(net_rd32(e1000_mmio, 0x3810)); ser_s(" tdt="); ser_h(net_rd32(e1000_mmio, 0x3818)); ser_s(" st="); ser_h(e1000_tx[0].status); ser_s(" rdh="); ser_h(net_rd32(e1000_mmio, 0x2810)); ser_s(" rdt="); ser_h(net_rd32(e1000_mmio, 0x2818)); ser_s(" rdl="); ser_h(net_rd32(e1000_mmio, 0x2808)); ser_s(" rst="); ser_h(e1000_rx[0].status); ser_s(" rctl="); ser_h(net_rd32(e1000_mmio, 0x0100)); ser_s(" status="); ser_h(net_rd32(e1000_mmio, 0x0008)); ser_s(" rdbal="); ser_h(net_rd32(e1000_mmio, 0x2800)); ser_s(" rdlen="); ser_h(net_rd32(e1000_mmio, 0x2808)); ser_s(" d0="); ser_h(e1000_rx[0].addr); ser_s(" icr="); ser_h(net_rd32(e1000_mmio, 0x00C0)); ser_s("\\n"); }
     u32 t0 = net_ms(), last = t0; int polls = 0;
     while (net_ms() - t0 < 4000) {
         net_poll(); polls++;
@@ -378,26 +446,30 @@ static int net_dhcp(void) {
             if (dhcp_mask) net_mask = dhcp_mask; net_gw = dhcp_gw; net_dns = dhcp_dns;
             net_up = 1; return 1;
         }
-        if (dhcp_state == 1 && net_ms() - last > 1000) { net_send_dhcp(1); last = net_ms(); }
+        if (dhcp_state == 1 && net_ms() - last > 500) { net_send_dhcp(1); last = net_ms(); }
     }
-    ser_s("DHCP end state="); ser_h((u64)dhcp_state); ser_s(" polls="); ser_h((u64)polls); ser_s(" elapsed="); ser_h(net_ms() - t0); ser_s(" rx0="); ser_h(e1000_rx[0].status); ser_s(" tdt="); ser_h(net_rd32(e1000_mmio, 0x3818)); ser_s(" tdh="); ser_h(net_rd32(e1000_mmio, 0x3810)); ser_s(" txst="); ser_h(e1000_tx[0].status); ser_s("\\n");
+    ser_s("DHCP end state="); ser_h((u64)dhcp_state); ser_s(" polls="); ser_h((u64)polls); ser_s(" elapsed="); ser_h(net_ms() - t0);
+    if (net_kind == NIC_E1000) { ser_s(" rx0="); ser_h(e1000_rx[0].status); ser_s(" tdt="); ser_h(net_rd32(e1000_mmio, 0x3818)); ser_s(" tdh="); ser_h(net_rd32(e1000_mmio, 0x3810)); ser_s(" txst="); ser_h(e1000_tx[0].status); }
+    ser_s("\\n");
     dhcp_state = 0; return 0;
 }
 
 static void net_set_ip(u32 ip, u32 mask, u32 gw) { net_ip = ip; net_mask = mask; net_gw = gw; net_up = 1; }
 
 static void net_init(void) {
-    /* calibrate TSC using PIT channel 2 (10 ms one-shot) */
-    u8 p61 = nt_i8(0x61);
-    nt_o8(0x61, p61 & 0xFD); nt_o8(0x43, 0xB0); nt_o8(0x42, 0x34); nt_o8(0x42, 0x12);
-    nt_o8(0x61, (p61 & 0xFC) | 1);
-    u64 c0 = nt_rdtsc();
-    for (volatile u32 w = 0; w < 10000000 && !(nt_i8(0x61) & 0x20); w++) {}
-    u64 c1 = nt_rdtsc();
-    nt_o8(0x61, p61 & 0xFC);
-    net_tsc_ms = (u32)((c1 - c0) / 10); if (!net_tsc_ms) net_tsc_ms = 2500000;
-    /* scan PCI for supported Ethernet controllers */
+    /* TSC calendar: reuse boot_time_init() calibration (avoids PIT channel 2 quirks). */
+    net_tsc_ms = boot_tsc_hz ? (u32)(boot_tsc_hz / 1000ULL) : 2500000u;
+    if (!net_tsc_ms) net_tsc_ms = 2500000u;
+    /* USB Ethernet NICs first (RTL8152/8153/8156, ASIX, CDC ECM) */
     int setup = 0;
+    int uk = 0; u8 umac[6];
+    if (usb_net_present(&uk, umac)) {
+        net_kind = NIC_USB;
+        for (int i = 0; i < 6; i++) net_mac[i] = umac[i];
+        setup = 1;
+        ser_s("USB-NET selected kind="); ser_h((u64)uk); ser_s("\\n");
+    }
+    /* scan PCI for supported Ethernet controllers */
     for (int bus = 0; bus < 8 && !setup; bus++)
         for (int dev = 0; dev < 32 && !setup; dev++) {
             u32 id = pci_rd((u8)bus, (u8)dev, 0, 0); if (id == 0xFFFFFFFFu) continue;
@@ -422,11 +494,12 @@ static u32 net_now_ms(void) { return net_ms(); }
 static int net_ping_once(u32 dst, int id, int seq) {
     u8 mac[6];
     if (!net_ip) return -1;
-    if (!arp_find(dst, mac)) {
-        net_send_arp_request(dst);
+    u32 nh = (net_gw && net_mask && (((dst ^ net_ip) & net_mask) != 0)) ? net_gw : dst;
+    if (!arp_find(nh, mac)) {
+        net_send_arp_request(nh);
         u32 t0 = net_ms(); int tries = 0;
-        while (net_ms() - t0 < 1500) { net_poll(); if (arp_find(dst, mac)) break; if (tries++ == 2000) { net_send_arp_request(dst); tries = 0; } }
-        if (!arp_find(dst, mac)) return -1;
+        while (net_ms() - t0 < 1500) { net_poll(); if (arp_find(nh, mac)) break; if (tries++ == 2000) { net_send_arp_request(nh); tries = 0; } }
+        if (!arp_find(nh, mac)) return -1;
     }
     ping_id = id; ping_seq = seq; ping_from = dst; ping_got = 0; ping_wait = 1;
     u8 p[60]; for (int i = 0; i < 60; i++) p[i] = 0;

@@ -1,462 +1,419 @@
-# WCT OS 2.0（原版 WCT-OS LTS 1.0 的 2.0 大版本，仅在 wctos-multicolor-lcs 子目录内构建）
+# WCT OS 2.0
 
-> 2.0 版已改为自带内核的原生 Multiboot2 操作系统（Kernel 1.0），源码拆分在 `kernel/` 下十余个头文件，
-> 详见 `kernel/README.md` 与下文保留的 LTS 1.0 原始说明（旧版说明仅作参考，2.0 的功能与差异以 kernel/README.md 为准）。
-> 最终可启动镜像：`dist/WCT-OS-2.0-USB.img`（128 MiB，GPT + FAT32 ESP + 1 MiB WCTSTORE 设置分区，UEFI 启动，dd 写入 2GB U 盘即可）。
->
-> **MicroPython 用法**：终端输入 `mpy` 进入 REPL（Ctrl+D 退出、Ctrl+C 中断）；`mpy hello.py` 运行根目录自带示例脚本（含中文输出与斐波那契）；`mpy -c "print(1+2)"` 直接执行代码。MicroPython v1.23.0 源码随仓库放在 `third_party/micropython/`（MIT，许可证保留），`build-kernel.ps1` 会自动用 Git Bash + MinGW 编译并链接进内核，无需额外安装。
->
-> 当前 2.0 已包含：**内嵌 MicroPython v1.23.0 运行时**（直接链接进原生内核，`mpy` 进入 REPL、`mpy hello.py` 运行 ramfs 中的 Python 脚本、`mpy -c "print(1+2)"` 直接执行代码；支持中文输出、列表/字典/推导式、Ctrl+C 中断、Ctrl+D 退出，GUI 终端与原生终端都能用；源码在 `third_party/micropython/`（MIT），移植层在 `kernel/mp/`）、**多用户头像登录 + 注册**（登录页为横向头像轮播：选中大头像居中前凸、外圈高亮，其余头像挤在两侧并被部分遮挡；点击两侧头像或左右箭头切换，下方居中密码登录卡片；支持 `+ 注册新用户` 选择 6 种预设头像或第 7 个 **自绘像素头像（24x24 调色板，点击/拖动绘制）** 并创建最多 8 个本地账户；默认仅 `user` 未设密码时开机不拦截直达桌面；密码只在登录后的设置/终端修改；root 密码 root；设置 App 可更换预设头像、**自绘头像**/改用户名/改密码）、**真实 FAT32 文件系统**（自研 FAT32 驱动挂载 GPT 的 FAT32 分区，用户文件/文件夹递归保存在 `/WCTUSER` 目录，支持 LFN 中文名、簇链分配/释放、FAT 双份写；`mkdir`/`write`/`nano` 保存后自动同步到真实 FAT32 并从桌面消失/出现即时可见，重启后直接从 FAT32 加载）、**WCTSTORE 设置持久化**（GPT 尾部 1 MiB `WCTSTORE` 分区只保存账户/头像/主题/壁纸/桌面图标位置/Dock 固定项/窗口拖动方式快照，带 CRC 校验；用户文件不再塞进内存快照）、**RING 3 抢占式用户进程子系统**（GDT/TSS/IDT、PIT 100Hz 抢占调度、每进程独立 CR3 页表与用户/内核页隔离、int 0x80 系统调用、异常处理；终端 `ring3 20` 可实测 2 个 CPL3 用户进程并发执行与页表切换；桌面 GUI 窗口仍为 ring0 协作式协程，二者独立）、**实体机硬件驱动**（PCI/PCIe 配置空间与 64 位 BAR、AHCI、xHCI + USB HID 键鼠与 USB BOT 存储、PS/2 键鼠回退、帧缓冲 16/24/32bpp 与物理分辨率自适应缩放）、**桌面底部悬浮 Dock**（图标化无文字，可把桌面应用/文件右键固定到 Dock 并随 WCTSTORE 掉电保留，点击打开/切换/最小化；**红点=应用正在使用，红线=已隐藏**；开始菜单已移除，红色**关机按钮**独立悬浮在 Dock 正下方）、**多窗口并行**（协同式协程最多 6 窗，终端单实例）、32 位真彩多主题桌面（11 套主题，含 Windows XP 风格的 **怀旧主题**：蓝色渐变标题栏、绿色开始按钮、米色窗口、红色关闭按钮，配套专属「怀旧蓝天」绿色山坡壁纸 / 4 种壁纸 / 11 个桌面应用，含新增 **经典小游戏（贪吃蛇/2048/扫雷）** 与 **画图（16 色/3 档笔刷/拖动实时绘制）**）、Ubuntu 风格 GUI 终端、**62 条命令** + Tab 补全/历史 + **淡蓝色行内命令建议（→/End 接受）+ 光标闪烁**（GUI 与原生终端都有）、**类 nano 全屏终端编辑器**（`edit`/`nano` 命令：`^S` 保存、`^O` 另存、`^X` 退出、`^G` 帮助、`^K`/`^U` 剪切粘贴、`^W` 搜索，GUI 与原生终端通用）、**PS/2 鼠标指针与点击操作**、**完整中文界面与 GB2312 16x16 点阵显示**（UTF-8）、**桌面图标双击打开 / 长按幽灵框拖动改位置 / 紧凑右键菜单**（桌面新建文件夹/文件，用户图标可重命名/删除，系统应用图标不含改名删除；窗口标题区可最小化/关闭；桌面图标区按屏幕高度自适应 6–8 行，1080p 最多显示 24 个图标）、**窗口拖动两种模式（设置 App 可切换并持久化：幽灵框 2px 极简边框 / 完整拖动实时跟随鼠标），四边/四角自由缩放（2px 幽灵框预览，含最小尺寸约束，最大化后拖边可直接恢复为自由尺寸）、最大化/还原（绿色圆点 / 怀旧主题蓝色方块 / 双击标题栏 / 窗口右键菜单）**、**用户态与真实进程表**（多账户 `user`/`alice`... + root、uid=1000+序号、`sudo su` 提权、提示符 `wct-os@user:~$` → `wct-os@root:~#`、`ps`/`users`/`passwd`/`rename`/`su`/`lock`/`logout`）、**层级 ramfs 内存缓存 + 真实 FAT32 后端（目录/属主/权限）与桌面实时显示新建文件夹/文件**、全屏原生文本终端（`native` 进入 / `desk` 返回）。界面署名统一显示为 **aqtwWCT95 个人开发者**。源码已按模块拆分：`kernel/` 下 `proc.h`/`ramfs.h`/`fat32.h`/`disk.h`/`store.h`/`ring3.h`/`uprog.S`/`gfx.h`/`gterm.h`/`mouse.h`/`zhfont.h`/`palette.h`/`wallpaper.h`/`icons.h`/`avatar_edit.h`/`widgets.h`/`terminal_gui.h`/`apps.h`/`settings.h`/`auth.h`/`wm.h`/`shell.h`/`nano.h`/`desktop.h`/`lxabi.h`，`games.h`/`paint.h`/多用户账户，以及内嵌 MicroPython 移植层 `kernel/mp/`（`mpconfigport.h`/`mphalport.h`/`qstrdefsport.h`/`Makefile`/`mp_port.inc`）。中文字库由 `tools/zhfont_extend.py` 维护，QEMU 键鼠自动化测试脚本在 `tools/mousetest.py`、`tools/uitest.py`。
+WCT OS 2.0 是一个从零编写的 **x86-64 原生操作系统**（内核 1.0）：由 GRUB2 以 Multiboot2 方式加载，进入 64 位长模式后完全使用自研内核、驱动与图形界面，不再调用 UEFI Boot/Runtime Services。它由 WCT-OS LTS 1.0 升级而来，但已重构为**可实体机 U 盘启动的完整系统**，并与原版 1.0 分为独立仓库维护。
 
----
-# WCT-OS LTS 1.0
+- 项目仓库：<https://github.com/aqtwWCT95/WCT-OS-2.0>
+- 作者：aqtwWCT95（哔哩哔哩 aqtwWCT95）
+- 许可证：**GNU Affero General Public License v3.0（AGPLv3）**，见 [`LICENSE`](LICENSE)
+- 内核：WCT OS Kernel 1.0（C + x86-64 汇编，Multiboot2 / UEFI 启动）
+- 默认分辨率：**1280×720（720p）**，开机可选 6 种分辨率
+- 推荐镜像：128 MiB U 盘镜像 `dist/WCT-OS-2.0-USB.img`
 
-一个 **GPT + FAT32 UEFI 镜像**里包含两套系统：
+![桌面与悬浮 Dock](docs/screenshots/desktop.png)
 
-1. **WCT-OS Native**：自研的纯 C UEFI 原生终端，开机默认进入。
-2. **WCT-OS Linux**：内嵌的 Linux 兼容子系统，提供 CPython、nano、中文输入和完整 POSIX 环境。
+## 目录
 
-原生终端执行 `linux` 会直接启动内嵌的 Linux 子系统；Linux 里执行 `native` 会重启回到原生终端。两套系统共享同一块 FAT32 文件系统。
+- [快速开始](#快速开始)
+- [功能总览](#功能总览)
+- [桌面与交互](#桌面与交互)
+- [内置应用](#内置应用)
+- [终端与命令](#终端与命令)
+- [多用户系统](#多用户系统)
+- [文件系统与持久化](#文件系统与持久化)
+- [硬件驱动](#硬件驱动)
+- [网络与浏览器](#网络与浏览器)
+- [用户态与兼容层](#用户态与兼容层)
+- [源码结构](#源码结构)
+- [构建](#构建)
+- [开发文档](#开发文档)
+- [已知限制](#已知限制)
 
-![WCT-OS 启动画面](screenshots/wct-boot.png)
+## 快速开始
 
-![WCT-OS Native](screenshots/wct-native.png)
+### 启动要求
 
-![WCT-OS 主题切换](screenshots/wct-theme-matrix.png)
+- x86-64 UEFI 电脑，**关闭 Secure Boot**，开启 CSM 兼容与否均可（仅提供 UEFI 引导）；
+- 显卡支持 GOP 帧缓冲，建议 1280×720 及以上；
+- U 盘建议 **2 GB 及以上**（推荐直接使用 128 MiB 镜像）；
+- 首次启动默认账户 `user`（无密码）会直接进入桌面；管理员 `root` 密码为 `root`。
 
-![WCT-OS Linux 兼容子系统](screenshots/wct-linux.png)
+### 烧录到 U 盘
 
-## 启动
+先确认物理磁盘编号，不要选错系统盘：
 
-原生启动会先通过 GOP 清除主板 BIOS 遗留的开机 Logo，再显示蓝色 WCT-OS 方块 Logo，下方依次检测 CPU、主板平台、固件、最大内存，并按 60% 主内存 / 40% 防溢出预留显示结果；日志结束后等待 3 秒进入原生终端。
-
-- **QEMU 完整版**：双击 `start.cmd`，或运行 `run.ps1`。\n- **QEMU 无 Linux 版**：双击 `start-no-linux.bat`。
-- **实体机**：用 Rufus DD 模式或 `dd` 将 `dist/WCT-OS-LTS-1.0.img` 写入 U 盘，使用 **UEFI 启动**并关闭 **Secure Boot**。
-- 当前为 UEFI 启动；传统 Legacy/CSM 不支持。
-
-开机流程：
-
-```text
-UEFI firmware
-  -> EFI\BOOT\BOOTX64.EFI          (自研 C 原生终端)
-       ├─ 普通命令：文件操作、查看 FAT32
-       └─ linux 命令
-            -> wct\bootx64.efi     (systemd-boot)
-            -> wct\vmlinuz + initrd.img
-            -> WCT-OS Linux 兼容子系统
-                 └─ native 命令 -> reboot -> 回到自研原生终端
+```powershell
+Get-Disk
+# 管理员 PowerShell；N 为 U 盘 PhysicalDrive 编号
+dd if=dist\WCT-OS-2.0-USB.img of=\\.\PhysicalDriveN bs=4M
 ```
 
-## 原生终端命令
+也可以使用 Rufus 等工具以 **DD 镜像模式**写入。镜像采用 GPT 分区表：FAT32 ESP 分区（含 GRUB、多分辨率内核、`/WCTUSER` 用户文件）+ 尾部 1 MiB `WCTSTORE` 设置分区。
 
-```text
-help              ls [PATH]       cat FILE
-cd [DIR]          pwd             run FILE.wct
-write FILE TEXT   rm FILE         cp SRC DST
-mkdir DIR         edit FILE       new FILE
-sleep N           theme [NAME]    font [N|next]
-theme [NAME]      font [N|next]   banner
-date              hw              mem 128
-mem free          ver             clear
-log               ps              pid
-kill PID          poweroff        reboot
-linux             native
+### QEMU 快速体验
 
-默认主题：wct；可切换 ubuntu / wct / matrix / amber / ice。字体/控制台模式：font 或 font next。
-日志：log 查看开机和操作日志，log clear 清空。
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run.ps1
 ```
 
-原生终端直接通过 UEFI Simple File System 读写同一块 FAT32，因此 `ls \home\wct`、`cat \home\wct\WELCOME.TXT` 都可使用。
+`run.ps1` 默认启动 `dist\WCT-OS-2.0-USB.img`，使用 OVMF（UEFI）、q35、e1000 网卡与 xHCI USB 键鼠。
 
-### 包系统与 API
+## 功能总览
 
-```text
-pkg list                 列出已安装包
-pkg install FILE         安装 .wct / .wctpkg 脚本包
-pkg run NAME             运行包
-pkg remove NAME          删除包
-pkg info NAME            查看包内容
-
-api list                 列出系统 API
-api call METHOD ARGS     调用 API
-```
-
-包是放在 FAT32 `\\packages` 目录中的 `.wct`/`.wctpkg` 脚本。`.wctpkg` 可以在文件头声明元数据，安装后会自动加入 `help` / `pkg list` / `api call cmd.list`。包可以通过 `api call` 控制终端、任务和文件：
-
-```text
-api call term.write Hello
-api call term.clear
-api call task.list
-api call task.kill 3
-api call fs.ls \\home\\wct
-api call pkg.list
-api call cmd.list
-api call cmd.ps
-```
-
-安装后的包文件名（去掉扩展名）会自动成为一个命令。例如安装 `hello.wct` 后直接输入 `hello` 即可执行。`api call cmd.NAME` 可以调用任意原生命令，`term.exec` 可以执行整条命令。
-
-安装后的命令会出现在：
-
-```text
-pkg list
-help                 底部的 Package commands
-api call cmd.list    底部的 package commands
-```
-
-如果命令没有出现，先检查：
-
-```text
-pkg list
-cat \packages\hello.wct
-pkg run hello
-```
-
-| API | 作用 |
+| 模块 | 已实现能力 |
 | --- | --- |
-| `term.write TEXT` | 在终端打印一行文字 |\n| `term.color NAME` | 设置终端文字颜色 |
-| `term.clear` | 清屏并重绘标题 |
-| `term.banner` | 重绘 WCT-OS 标题 |
-| `term.exec CMD` | 执行一整条终端命令 |
-| `task.list` | 显示原生进程表 |
-| `task.kill PID` | 结束进程，PID 1/2 受保护 |
-| `task.poweroff` | 保存日志、显示 Logo 并关机 |
-| `fs.ls [PATH]` | 列出 FAT32 目录 |
-| `fs.cat FILE` | 显示文件内容 |
-| `fs.write FILE TEXT` | 覆盖写入一行 |
-| `fs.cp SRC DST` | 复制文件 |
-| `fs.rm FILE` | 删除文件 |
-| `fs.mkdir DIR` | 创建目录 |
-| `pkg.list` | 列出已安装包 |
-| `pkg.run NAME` | 运行包 |
-| `sys.hw` | 显示 CPU、固件、内存信息 |
-| `sys.log [ARGS]` | 查看/写入/清空/保存日志 |
-| `cmd.list` | 列出全部原生命令 |
-| `cmd.NAME ARGS` | 调用指定原生命令 |
+| 启动与内核 | Multiboot2、GOP 帧缓冲、32→64 位长模式、自建 GDT/IDT/TSS/页表、动态 MMIO 映射、ACPI S5 关机与重启 |
+| 显示 | 16/24/32bpp GOP 帧缓冲、720p/768p/900p/1080p/1440p/1024×768 六档分辨率、720p 默认、设置中修改并持久化 |
+| 桌面 | 11 套主题、4 种壁纸、4 列图标网格、桌面右键菜单、图标拖拽、半透明悬浮 Dock、Dock 固定、红点运行指示/红线隐藏指示、独立电源按钮 |
+| 窗口 | 最多 6 个多窗口、四边/四角自由缩放、最大化/还原、幽灵框/完整拖动切换、打开关闭动画、脏矩形局部渲染 |
+| 应用 | 终端、文件、编辑器、计算器、主题、监视器、时钟、系统信息、设置、帮助、小游戏、画图/BMP 查看器、浏览器 |
+| 终端 | 65 条命令、Tab 补全、历史、行内建议、块光标闪烁、nano 风格全屏编辑器、脚本执行、包/API 演示 |
+| 多用户 | 最多 8 个账户、头像横向轮播登录、密码登录、用户注册、6 种预设头像 + 24×24 自绘头像、root/sudo 权限 |
+| 输入法 | 内置离线拼音词库，中文/英文输入切换（`Ctrl+Space`），候选栏选择 |
+| 文件系统 | 真实 FAT32 驱动（LFN 中文长文件名）、RAMFS 缓存 + `/WCTUSER` 落盘、`WCTSTORE` 设置快照（CRC 校验） |
+| MicroPython | 直接链接 MicroPython v1.23.0 内核，`mpy` 交互式 REPL/脚本执行，离线可用 |
+| 用户态 | Ring3 CPL3 用户进程、独立 CR3 页表、4 GiB 用户地址空间、PIT 100 Hz 抢占调度、`int 0x80` 系统调用 |
+| 存储驱动 | PCI/PCIe、AHCI（SATA，含 64 位 ABAR）、IDE PIO 备用、xHCI U 盘 Bulk-Only 存储 |
+| USB | xHCI（多主板 PCI 路由扫描、BIOS/OS 握手、复杂枚举）、EHCI 伴生控制器、USB HID 键鼠、PS/2 回退 |
+| 网络 | e1000、RTL8139、RTL8168/8111 PCIe、USB 有线网卡（CDC ECM / RTL8152 系列 / ASIX）；ARP、IPv4、ICMP、DHCP、DNS、TCP/UDP、HTTP 客户端 |
+| 浏览器 | 自研 HTML/CSS 子集渲染器：DOM、选择器、常见 CSS、块/行内布局、表格、列表、表单占位、链接/按钮点击、页面跳转、下载 |
+| 电源 | ACPI `_S5_` 解析实现真实软关机，ACPI reset 重启，QEMU/Bochs 端口回退 |
 
-### 桌面 GUI
+## 桌面与交互
 
-```text
-gui       进入 WCT-OS 桌面
-exitgui   在桌面命令行输入，返回终端
-```
+### 开机与分辨率
 
-桌面运行在 UEFI GOP framebuffer 上，使用内嵌 8x16 字体绘制，不依赖文本模式；鼠标通过 UEFI Simple Pointer / Absolute Pointer 协议读取。桌面使用后缓冲 + 一次性 Blit，避免整屏重绘闪烁；`run.ps1` 会添加 USB tablet 以便 QEMU 鼠标事件进入固件。
+- GRUB 开机菜单提供 6 个分辨率入口：**1280×720（默认）**、1366×768、1600×900、1920×1080、2560×1440、1024×768。
+- 设置 App 中可修改分辨率：选择后写入 FAT32 根目录 `WCTRES.CFG`，下次开机自动选中该项（重启后生效）。
+- 6 个分辨率对应 6 份分别预编译的多重引导内核，由 `tools/mkvideo.py` 注入 Multiboot2 首选视频模式参数。
 
-- 鼠标点击 Files / Terminal / Theme / Exit
-- 键盘方向键选择，Enter 打开
-- Files：点击目录进入，点击 Back 返回上级
-- Terminal：点击 Terminal 打开，输入 `exitgui` 关闭桌面
-- Theme：点击切换主题（也支持 F3）
-- Exit：点击退出（也支持 F10）
-- 键盘 `exitgui` + Enter 也可退出桌面
+### 桌面
 
-鼠标不可用时仍可用方向键和 Enter 操作桌面。
+- 32 位真彩色现代极简界面，窗口、终端、Dock、壁纸随分辨率自适应。
+- 桌面图标 4 列网格：双击打开应用/文件夹/文件；单击选中；长按约 0.42 秒可拖动图标并持久化位置。
+- 桌面右键菜单：新建文件夹、新建文件、刷新桌面、切换主题、切换壁纸、打开终端、系统设置、显示桌面、帮助。
+- 文件图标右键：打开、重命名、删除、刷新、固定到 Dock；系统应用图标不可重命名或删除。
+- 快捷键：`T` 切换主题、`W` 切换壁纸，方向键/Tab 移动图标选择，Enter/空格/数字键 1-9 打开应用。
 
-### USB 存储
+### 主题与壁纸
 
-```text
-ls \                根目录会显示 usb0/、usb1/ 等挂载目录
-cd \usb0            进入第一块 USB 存储
-cd \usb1            进入第二块 USB 存储
-usb                 列出 UEFI 可见的 USB 挂载
-usb N               直接进入 usbN
-usb boot            返回启动根目录
-usb rescan          重新扫描（插入 U 盘后使用）
-```
+- **11 套主题**：现代浅色/深色、海洋、森林、日落、糖果、霓虹、极光、Ubuntu 风、怀旧主题（Windows XP Luna 风格）等。
+- **4 种壁纸**：星空、霓虹网格、柔和渐变、怀旧蓝天（Bliss 风格）；怀旧主题下锁定怀旧蓝天。
+- 主题与壁纸可在设置 App、顶栏、桌面右键菜单或终端 `theme` 命令中切换。
 
-USB 存储通过主板 UEFI 固件驱动访问，需要 FAT32 文件系统。挂载后它只是根目录下的 `usb0/`、`usb1/` 虚拟目录；对该目录执行 `ls`、`cat`、`cp`、`pkg` 等操作就是操作 U 盘。
+### 字体与中文输入
 
-### 关于
+- 英文使用抗锯齿 8×16 向量灰度字体（`font8x16_aa.h`），中文使用 16×16 点阵字库，覆盖完整 GB2312（6763 汉字 + 符号，`zhfont.h`）。
+- 内置离线拼音输入法（`ime.h` + `pinyin.h`）：413 个音节、约 7470 个候选汉字。
+- 在输入状态按 `Ctrl+Space` 在中文/英文之间切换；中文状态输入拼音显示候选栏，可用数字键/方向键选择，`Esc` 取消，状态指示显示“中/EN”。
 
-```text
-about
-```
+### 悬浮 Dock
 
-显示作者 `aqtwWCT95` 和 WCT 内核版本 `4.0.441`。
+- 底部居中半透明玻璃质感 Dock，带渐显/缩放过渡动画，窗口可以经过并覆盖 Dock。
+- 默认固定：终端、文件、设置、帮助、游戏、画图；右键桌面应用或文件可**固定/取消固定**，固定项写入 `WCTSTORE` 持久化。
+- 应用运行中图标显示**红点**；应用窗口全部隐藏/最小化时显示**红线**；点击图标打开、切换或最小化应用。
+- 开始菜单已移除；**红色关机按钮**独立悬浮在 Dock 正下方，点击先同步设置/文件再执行 ACPI 关机。
 
-### .wctpkg 元数据
+### 窗口管理
 
-```text
-#!wctpkg
-# name: Hello
-# version: 1.0.0
-# author: aqtwWCT95
-# command: hello
-# description: print a green greeting
-# color: green
+- 协同式多窗口管理器，最多同时 6 个窗口（终端单实例），支持 z 序、焦点、最小化、恢复与独立离屏画布。
+- **拖动**：设置 → 外观与主题 → 窗口拖动，可在“幽灵框（2px 极简边框）”与“完整拖动（实时跟随）”之间切换，立即生效并持久化。
+- **缩放**：按住窗口四边或四角自由缩放（幽灵框预览），松手后应用按新尺寸重排；支持各应用最小宽高与屏幕/Dock 边界约束。
+- **最大化/还原**：标题栏绿色圆点（怀旧主题为蓝方块）、双击标题栏或右键菜单；最大化后拖边自动退出最大化。
+- **动画与局部渲染**：窗口打开/关闭有缩放淡入动画；采用脏矩形局部合成，只重绘变化区域，避免整屏闪烁与 Dock 黑框。
+- 关闭窗口：左上红色圆点、右上角关闭区域或 `Esc`；窗口等待输入时拖动不会留下残影。
 
-api call term.write Hello from a .wctpkg package
-```
+## 内置应用
 
-- `command`：安装后生成的命令名
-- `version`：显示在包列表和 `pkg info`
-- `author`：作者
-- `description`：帮助列表中的说明
-- `color`：包运行时自动切换文字颜色
-- 元数据行都是注释，不会被执行
-
-终端颜色 API：
-
-```text
-color green
-color cyan
-color reset
-api call term.color purple
-```
-
-支持：black、blue、green、cyan、red、magenta、brown、gray、darkgray、lightblue、lightgreen、lightcyan、lightred、purple、yellow、white。
-
-### 日志
-
-```text
-log                     查看开机日志和本次终端操作日志
-log info|warn|error TEXT 写入一条指定级别日志
-log save                保存到 WCT-年-月-日.LOG
-log clear               清空日志
-```
-
-日志带 `HH:MM:SS` 时间戳，级别为 `[INFO]`、`[WARN]`、`[ERROR]`。日志会自动保存到 FAT32 根目录，格式为 `WCT-YYYY-MM-DD-N.log`。每次启动 N 从 1 开始递增：当天第一次启动是 `-1.log`，下一次启动是 `-2.log`，同一次启动内持续更新同一个文件。开机日志包含 CPU、主板平台、固件、最大内存、60/40 内存划分和 FAT32 初始化；之后执行过的命令也会记录在 `[cmd]` 条目里。
-
-### 进程管理
-
-```text
-ps           列出原生进程表
-pid          当前 shell 的 PID
-kill PID     结束指定进程（1/2 受保护）
-sudo kill PID 强制结束受保护进程
-poweroff     保存日志、显示 Logo 后关机
-```
-
-原生层没有内核调度器，`ps` 显示的是 WCT 原生终端维护的进程表（wct-init / wct-shell），没有 wct-bg 占位进程。
-
-### 硬件信息与内存占用
-
-```text
-hw               显示 CPU、固件、内存和终端信息
-mem              查看内存
-mem 128          占用 128 MiB 内存
-mem free         释放占用
-```
-
-`mem` 按 MiB 计算，范围 1–4096。占用的内存会一直保留到 `mem free` 或重启。`hw` 和 `mem` 都可以直接写进 `.wct` 脚本。
-
-## Linux 兼容子系统
-
-输入 `linux` 后进入。包含：
-
-- CPython 3.11.2（`python`）
-- GNU nano 7.2（`nano`）
-- Bash、coreutils、BusyBox
-- UTF-8 中文环境 + zhcon 拼音输入法
-- Linux 6.1 内核
-- FAT32 挂载于 `/fat`，用户目录 `/home/wct`
-- `native` 命令：重启回原生 WCT-OS
-
-常用命令：
-
-```bash
-python --version
-python
-nano notes.txt
-ls /fat
-cn
-native
-```
-
-### 中文输入
-
-```bash
-cn
-```
-
-zhcon 热键：
-
-| 热键 | 功能 |
+| 应用 | 说明 |
 | --- | --- |
-| `Alt+Space` | 开/关 CJK 模式 |
-| `Ctrl+Space` | 开/关输入法 |
-| `Ctrl+Alt+1` … `9` | 切换输入法（第 1 个为全拼） |
-| `Ctrl+Alt+0` | 英文模式 |
-| `Ctrl+D` | 退出 zhcon |
+| 终端 | Ubuntu GNOME 风格 GUI 终端，可拖动/缩放，支持 `native` 进入全屏原生文本终端 |
+| 文件 | 浏览 RAMFS/FAT32 用户目录，查看文本文件；双击 `.bmp` 自动进入图片查看器 |
+| 编辑器 | 图形文本编辑器 |
+| 计算器 | 四则运算与括号表达式计算 |
+| 主题 | 预览并切换 11 套主题 |
+| 监视器 | 系统状态监视 |
+| 时钟 | 实时时钟窗口 |
+| 系统 | 内核、CPU、内存、显示、存储、网络摘要 |
+| 设置 | 用户名、密码、头像/自绘头像、主题、壁纸、窗口拖动方式、分辨率、锁屏与注销 |
+| 帮助 | 按键与功能说明 |
+| 游戏 | 贪吃蛇、2048、扫雷（标签或 1/2/3 切换；扫雷右键插旗） |
+| 画图 | 16 色、3 档笔刷、橡皮、清空、自定义画布尺寸、缩放平移、保存 BMP、BMP 查看器 |
+| 浏览器 | 地址栏、HTML/CSS 渲染、滚动、链接/按钮点击、页面跳转、页面/文件下载 |
 
-## 文件系统
+### 画图与 BMP 图片
 
-镜像使用真实的 **GPT + FAT32**：
+- 画布默认 16 色调色板，支持细/中/粗笔刷、橡皮、清空与按住拖动连续绘制。
+- **自定义画布**：可设置 `16-1280 × 16-720` 像素的画布尺寸。
+- **缩放平移**：`+`/`-` 缩放，右键拖动或方向键平移。
+- **保存图片**：保存为标准 4bpp BMP 到 FAT32 `/WCTUSER`（默认 `paint.bmp`，可自定义文件名），电脑端可直接打开。
+- **BMP 查看器**：桌面或文件应用双击 `.bmp` 打开图片查看器，支持缩放与平移，不再按文本打开。
 
-- 裸机固件和两套系统都从同一 FAT32 分区启动。
-- 原生终端看到的是 FAT32 根目录（`\`）。
-- Linux 子系统把该分区挂载为 `/fat`。
-- `/home/wct` 是 `/fat/home/wct` 的链接；文件由 nano/Python 写入后重启仍然存在。
-- 分区里同时有 `EFI/`、`loader/`、`wct/`、`home/`、`data/`。
+### 浏览器
+
+![浏览器加载标准 HTML/CSS 测试页](docs/screenshots/browser-html.png)
+
+- 自研标准 HTML/CSS 子集渲染引擎（`kernel/browser.h`），用于替代早期只能抽取语义文本块的版本。
+- **HTML**：DOM 树解析、标签/属性、HTML 实体、注释；跳过 `script`、`title`、`svg`、`canvas`、`iframe`；支持 `<style>` 内联样式表和 `<link rel="stylesheet">` 外链 CSS。
+- **CSS**：标签、`.class`、`#id`、逗号选择器、后代/子选择器；颜色、背景、边框（含单边）、圆角、内外边距、百分比宽高、字体大小、行高、加粗、下划线、对齐、`display`、`white-space` 等。
+- **布局与控件**：块级/行内流、标题字号层级、段落、链接、按钮、输入框/下拉框/多行文本占位、图片占位（alt 或“图片”）、表格、`ul/ol` 列表、滚动条、点击跳转链接/按钮。
+- **下载**：可把当前页面或文件链接下载到 RAMFS/FAT32。
+- **网络**：通过内置 HTTP 客户端加载 `http://` 页面，DHCP + DNS 自动解析域名；可加载本地站点、百度等 HTTP 站点。
+- **限制**：不支持 JavaScript、HTTPS/TLS、完整 flex/grid/position、伪类、属性选择器、图片解码和音视频；复杂现代网页只能按基础结构渲染。
+
+![浏览器点击链接跳转到第二页](docs/screenshots/browser-page2.png)
+
+## 终端与命令
+
+WCT OS 2.0 同时提供 GUI 终端（`terminal_gui.h`）、全屏原生终端（`native`）与 nano 风格编辑器（`nano.h`）。
+
+### 终端特性
+
+- 提示符 `wct-os@用户名: 路径`，支持动态用户名与路径显示；
+- Tab 补全（命令/路径/主题名）、↑↓ 历史、←→/Home/End/Delete、`Ctrl+L` 清屏；
+- 行内淡蓝色命令建议（→/End 接受）、块状光标闪烁；
+- 窗口缩放时重排行列并保留已有内容；
+- 支持中英文输入法（`Ctrl+Space` 切换）。
+
+### 命令列表（65 条）
+
+```text
+help clear echo banner ver neofetch about date time uptime hw mem cpu font
+ls cd pwd cat write new touch cp rm mkdir edit nano run
+theme calc history log ps pid kill pkg api apps
+whoami id users passwd rename lock logout sudo su uname gui desk exit
+beep sleep rand ping ifconfig dhcp dns http wget
+mpy ring3 linux native lxrun reboot poweroff
+```
+
+常用示例：
+
+```text
+help
+ver
+ls
+nano hello.txt
+mpy
+mpy hello.py
+mpy -c "print(1+2)"
+ring3 20
+ping baidu.com
+http http://example.com
+wget http://example.com/index.html index.html
+sudo su
+poweroff
+```
+
+### nano 风格编辑器
+
+- 命令 `edit [file]` / `nano [file]` 打开全屏终端编辑器，兼容 GUI 终端与原生终端。
+- 快捷键：`^S`/F2 保存、`^O` 另存为、`^X` 退出（未保存时 Y/N/C 确认）、`^G`/F1 帮助、`^K`/`^U` 剪切/粘贴行、`^W` 循环搜索、`^C` 取消。
+- 支持 UTF-8 中文、按字符移动光标、上下行按视觉列对齐；保存后自动同步到 FAT32 `/WCTUSER`。
+- 支持属主权限检查：root 属主的 `readme.txt` 等文件普通用户只读。
+
+## 多用户系统
+
+- 最多 8 个账户；默认账户 `user`（uid 1000，无密码，首次开机直接进入桌面），管理员 `root`（密码 `root`）。
+- **横向头像轮播登录页**：选中头像居中前凸，其余头像缩小变暗并挤在两侧、与选中头像部分重叠；点击两侧头像、箭头或 `←/→/Tab/↑↓` 切换用户，下方为密码框、登录按钮和注册入口。
+- **注册新用户**：填写 2-20 位用户名与 1-20 位密码，可选 6 种预设头像或第 7 个“自绘头像”。
+- **自绘头像**：24×24 像素画布、16 色调色板、点击/拖动上色、实时圆形预览，保存后写入 `WCTSTORE`，登录页、桌面与设置页同步显示。
+- **设置 App**：修改用户名、修改密码（当前/新/确认）、更换头像、自绘头像、切换主题/壁纸、切换窗口拖动方式、选择分辨率、锁屏、注销。
+- 终端同步提供 `whoami`、`id`、`users`、`passwd`、`rename`、`lock`、`logout`、`sudo`、`su`。
+- 权限模型：普通用户 uid 1000+；root 为 0；`sudo <命令>` 单条提权，`sudo su`/`sudo -i` 进入 root shell，`exit` 降回普通用户。
+
+## 文件系统与持久化
+
+### FAT32 用户文件
+
+- 自研真实 FAT32 驱动（`kernel/fat32.h`）：解析 BPB、FAT 双份、簇链、LFN UTF-16LE 中文长文件名、8.3 短名、目录枚举/追加/改写、簇分配与释放。
+- 用户文件统一存放在 FAT32 分区 `/WCTUSER` 目录；桌面新建、重命名、删除，终端 `write`/`mkdir`/`nano`/画图保存都会自动同步回 FAT32，重启后重新加载。
+- RAMFS 作为内存缓存：最多 24 项、单文件最大 512 KiB（`RAMFS_MAX=24`、`RAMFS_SIZE=524288`），支持层级目录、相对/绝对路径和属主权限。
+- 从 SATA 或 U 盘启动时都会扫描 GPT 找到本系统的 FAT32 分区。
+
+### WCTSTORE 设置分区
+
+- GPT 第二个分区，1 MiB，首扇区 magic `WCTSTORE2`；保存 `StoreImg` 快照并带 CRC 校验。
+- 持久化内容：多用户账户（用户名、密码、头像与 24×24 自绘像素）、最后登录用户、主题、壁纸、桌面图标位置、Dock 固定项、窗口拖动方式等。
+- 未检测到 `WCTSTORE` 时设置退回内存默认值；文件系统不可用时用户文件退回内存示例。
+
+### 分辨率配置
+
+- FAT32 根目录 `WCTRES.CFG` 保存 `set wct_default=<0-5>`，GRUB 开机时读取并默认选中；重新构建镜像时重置为 720p（索引 0）。
+
+## 硬件驱动
+
+### 显示与输入
+
+- GOP 帧缓冲支持 32/24/16bpp 与任意 RGB 位域；≥1024×768 时使用原生 1:1 逻辑分辨率，小面板按比例缩放。
+- 支持 1920×1080、2560×1440 等高分屏；MMIO/VRAM 位于 4 GiB 以上时通过动态 2 MiB 页映射访问。
+- **USB 键鼠**：xHCI 控制器（PCI class 0C/03/30 全总线扫描、多主板 PCI 路由、LEGSUP BIOS/OS 握手、scratchpad、命令/事件环、任意端口数、FSE/HS/LS 枚举）驱动 USB HID boot 键盘/鼠标，支持复合接收器与接口收集报告。
+- **EHCI**：为把 USB 2.0 端口路由到 EHCI 伴生控制器的主板提供高速 HID 回退（QH/qTD 调度、控制传输、端口复位与枚举）。
+- **PS/2**：8042 键盘/鼠标驱动作为传统回退；PS/2 与 USB 鼠标共享指针状态。
+- 指针可移动到屏幕最外圈像素，贴边窗口边框仍可抓取；修复了屏幕最上方不可点击、窗口无法越过顶部的问题。
+
+### 存储
+
+- `pci.h`：PCI/PCIe CF8/CFC 配置空间读写、MEM+BUSMASTER 使能、32/64 位 BAR 解析、全总线 class 扫描。
+- `disk.h`：AHCI（PCI/PCIe 全总线 class 01/06 → ABAR → SATA 端口 0..31、命令表/PRDT、READ/WRITE DMA EXT）；旧 IDE PIO 备用；xHCI USB 大容量存储 Bulk-Only Transport（最多 4 个设备，SCSI INQUIRY / READ CAPACITY / READ(10) / WRITE(10)）。
+- 无 NVMe 驱动；USB 大容量存储基于 xHCI 根端口设备。
+
+### 电源
+
+- `power.h`：通过 Multiboot2 ACPI tag/RSDP 查找 RSDT/XSDT → FADT → DSDT，解析 `_S5_` 包并向 PM1a_CNT/PM1b_CNT 写入 `SLP_TYP | SLP_EN` 实现真实 ACPI S5 软关机；ACPI reset 重启；无 ACPI 时回退 QEMU/Bochs 端口。
+- 关机前会同步文件与设置，Dock 下方电源按钮与终端 `poweroff`/`reboot` 均走该路径。
+
+## 网络与浏览器
+
+### 网卡驱动
+
+- **PCI 有线网卡**：Intel e1000 系列（82540EM/82541/82545/82574L/82583/I217/I219）、Realtek RTL8139（IO 端口）、Realtek RTL8168/8111/8101/8102/8105/8169 PCIe（MMIO）。
+- **USB 有线网卡**：CDC ECM（QEMU `usb-net`）、Realtek RTL8152/8153/8155/8156/8157/8053/8055、ASIX AX88772/AX88778/AX88179。驱动位于 `kernel/usb.h`，通过 xHCI Bulk IN/OUT 轮询收发帧。
+- **不支持 WiFi**：RTL8192FU 等 USB WiFi 需要固件加载、802.11 管理与 WPA 认证，当前版本尚未实现；`ifconfig` 会明确提示 WiFi 未启用。
+
+### 协议栈
+
+`kernel/net.h` + `kernel/net_tcp.h` 实现：
+
+- 以太网帧收发、ARP 请求/应答/缓存；
+- IPv4 收发与校验、ICMP Echo（`ping`）；
+- DHCP 客户端（DISCOVER/OFFER/REQUEST/ACK，获取 IP/掩码/网关/DNS）；
+- DNS 解析（A 记录）；
+- UDP 收发与 TCP 客户端（三次握手、滑动窗口收发、重传、FIN/RST 处理）；
+- HTTP 客户端：`net_http_get(url, out, cap, &len, &err, errcap)`，支持重定向与超时（约 15 秒），网页缓冲区约 1.2 MB。
+- 终端命令：`ifconfig`、`dhcp`、`dns <host>`、`ping <host>`、`http <url>`、`wget <url> [file]`。
+
+### 已知网络限制
+
+- **仅支持 HTTP 明文**；HTTPS/TLS 未实现（请求返回错误码 `-110`）。
+- 无 WiFi/802.11/WPA/WPA2 支持。
+- 无 PPPoE、IPv6、DHCP 服务端、代理与 VPN。
+
+## 用户态与兼容层
+
+### Ring3 抢占式用户进程
+
+- `ring3.h` + `uprog.S`：GDT/TSS/IDT 初始化、每进程独立页表（用户区 4 GiB，代码/数据/栈独立页，最多 2 个用户进程）、PIT 100 Hz 抢占调度、`int 0x80` 系统调用、异常诊断桩。
+- 终端执行 `ring3 20` 可启动 2 个 CPL3 用户进程，输出 `Hello from RING 3!` 并打印抢占切换次数，结束后返回桌面。
+- 账户、权限与真实进程表（`proc.h`，最多 16 个任务）贯穿终端与桌面应用；`ps`、`pid`、`kill` 读取真实任务表。
+- **边界**：桌面 GUI 应用本身仍运行在 ring0 协同式协程中；Ring3 目前作为独立用户进程子系统验证抢占调度与地址空间隔离。
+
+### MicroPython
+
+- 内核直接链接 **MicroPython v1.23.0**（`third_party/micropython/`，MIT 许可，随仓库提供完整源码），不依赖 Linux 兼容层或外部解释器，离线可用。
+- `mpy` 进入交互式 REPL；`mpy file.py` 运行 RAMFS 中的脚本；`mpy -c "..."` 直接执行代码。
+- 支持表达式、变量、循环、函数、列表推导式、f-string、UTF-8 中文输出；REPL 支持 ↑↓ 历史、左右/Home/End 行编辑；`Ctrl+C` 中断、`Ctrl+D` 退出。
+- 资源：1 MiB 静态 GC 堆、282 KiB 内核栈、递归限制 220 KiB；每次运行重置 GC 与运行时状态。
+
+### Linux ABI 兼容层（实验）
+
+- `lxabi.h`：ELF64 加载器 + SYSCALL 分发，`linux`/`lxrun` 命令可尝试运行随 ESP 打包的 busybox 静态程序与内置 applet。
+- 该层为实验性兼容层，并非完整 Linux 用户态；部分程序收尾阶段仍可能崩溃。
+- Windows PE 软件兼容层尚未实现。
+
+## 源码结构
+
+```text
+wctos-multicolor-lcs/
+├─ build-kernel.ps1        # 编译 Multiboot2 内核（含 MicroPython）
+├─ build-usb.ps1           # 生成 GRUB standalone 与可启动 U 盘镜像
+├─ run.ps1                 # QEMU/OVMF 启动脚本
+├─ boot_k/
+│  ├─ grub.cfg             # 开机分辨率菜单与 WCTRES.CFG 读取
+│  └─ grub_font.pf2        # GRUB 中文字体
+├─ kernel/
+│  ├─ boot.S               # Multiboot2 头、64 位引导、GDT/IDT/TSS、SYSCALL、Ring3 入口
+│  ├─ kernel.c             # 内核核心：帧缓冲/内存/PCI/USB/网络/存储/桌面主循环
+│  ├─ gfx.h / font8x16_aa.h / zhfont.h
+│  ├─ wm.h / desktop.h / widgets.h / mouse.h / icons.h / palette.h / wallpaper.h
+│  ├─ auth.h / avatar_edit.h / settings.h / proc.h / ramfs.h
+│  ├─ pci.h / usb.h / disk.h / fat32.h / store.h
+│  ├─ net.h / net_tcp.h / browser.h
+│  ├─ apps.h / games.h / paint.h / terminal_gui.h / gterm.h / shell.h / nano.h
+│  ├─ ime.h / pinyin.h / power.h / ring3.h / uprog.S / lxabi.h
+│  ├─ mp/                  # MicroPython 移植层（Makefile、mpconfigport.h 等）
+│  ├─ linker-pe.ld / linker.ld
+│  └─ README.md            # 内核模块速查
+├─ third_party/micropython/ # 内嵌 MicroPython 源码（MIT）
+├─ linux/
+│  ├─ make_wct_image.py    # GPT + FAT32 ESP + WCTSTORE 镜像生成
+│  └─ esp/                 # busybox 等随 ESP 打包的文件
+├─ tools/
+│  ├─ pe2elf.py            # MinGW PE → Multiboot2 ELF64
+│  ├─ mkvideo.py           # 生成 6 种分辨率的视频模式内核
+│  ├─ gen_aa_fonts.py      # 生成抗锯齿 ASCII 字体
+│  └─ mousetest.py         # QMP 驱动的 QEMU 自动化测试/截图
+├─ docs/
+│  ├─ DEVELOPER.md         # 完整开发手册
+│  └─ screenshots/         # 桌面与浏览器截图
+├─ README.md
+└─ LICENSE                # AGPLv3
+```
 
 ## 构建
 
-需要：
+### 环境要求
 
-- MinGW-w64 GCC（编译自研原生 UEFI 应用）
-- Python 3
-- QEMU + OVMF（运行）
-- 可访问 `http://deb.debian.org/debian/`
-- Windows `curl.exe`
+- Windows 10/11 + PowerShell 5.1 或 7；
+- **MinGW-w64 x86-64**：`gcc`、`ld`、`objcopy`（需支持 `-m i386pep`）；
+- **Python 3**；
+- **Git Bash**：用于调用 `kernel/mp/Makefile` 编译 MicroPython 核心；
+- **GRUB x86-64-EFI 工具**：`grub-mkstandalone` 及 `x86_64-efi/` 模块目录。
 
-运行 `build.cmd`：
+可选环境变量：
 
-1. 编译 `native/main.c` 为 `native/build/native.efi`；
-2. 下载并裁剪 Debian 软件包，生成 initramfs；
-3. 生成 GPT + FAT32 镜像，写入原生 EFI、Linux 内核、initramfs 和启动配置。
+| 变量 | 作用 |
+| --- | --- |
+| `WCT_MINGW` | MinGW `bin` 目录（默认自动查找 `C:\mingw64\bin` 或 PATH） |
+| `WCT_PYTHON` | 指定 `python.exe` |
+| `WCT_BASH` | 指定 Git Bash `bash.exe` |
+| `WCT_GRUB_DIR` | 含 `grub-mkstandalone.exe` 与 `x86_64-efi/` 的目录（默认 `C:\grub`） |
+| `WCT_QUIET` | 非空时减少构建日志 |
 
-```text
-dist/WCT-OS-LTS-1.0.img   256 MiB，UEFI 可启动（含 Linux 子系统）
-no-linux/WCT-OS-Native-Only-1.0.img   64 MiB 纯原生版，无 Linux
-native/                         自研 C 原生终端
-linux/                          Linux 兼容子系统构建脚本与根文件系统
-start.cmd / run.ps1             QEMU + OVMF 启动
-build.cmd / build.ps1           完整构建
-build-native-only.cmd / .ps1    只构建 64 MiB 纯原生镜像
-```
-
-## 边界
-
-原生 WCT-OS 目前是一个 **freestanding C / UEFI 原生用户环境**：它有自己的终端、FAT32 文件操作和 Linux 子系统加载器，但还不是带进程调度、虚拟内存和驱动的完整内核。
-
-内嵌的 Linux 子系统用于提供当前真正可用的 CPython、nano、中文输入和 POSIX 工具链。两者在一个镜像里，但边界清晰。
-
-
-## 光标、cd 与 WCT 脚本
-
-原生终端启用了闪烁的硬件文本光标，提示符会显示当前目录：
-
-```text
-wct@wct-os:\home\wct> _
-```
-
-`cd` 支持相对路径、绝对路径、`.` 和 `..`：
-
-```text
-cd \home\wct
-cd script-demo
-cd ..
-pwd
-```
-
-提示符下按 **↑ / ↓** 浏览最近 16 条命令。
-
-输入命令或路径时，右侧蓝色文字是自动联想结果；按 **Tab** 接受补全，命令名、文件名和目录名都支持。
-
-### 终端编辑器（nano 风格）
-
-```text
-edit note.txt     # 文件不存在时自动创建，然后进入全屏终端编辑器
-nano note.txt     # 同 edit（别名）
-```
-
-`edit` 已从旧的图形编辑器改为 **WCT nano 2.0**：全屏终端界面，在 GUI 终端和 `native` 原生终端里都能用；屏幕顶部显示文件名与状态，底部有状态栏和快捷键提示。编辑区支持方向键 / Home / End / Del / Backspace / Enter / Tab，UTF-8 中文文件可正常显示，超长行自动横向滚动，多行自动纵向滚动。
-
-快捷键：
-
-```text
-Ctrl+S / F2   保存当前文件（立即写入 ramfs，并同步到 WCTSTORE 持久分区）
-Ctrl+O        另存为：底部提示输入目标路径，Enter 确认，Esc 取消
-Ctrl+X        退出：有未保存修改时提示 Y 保存并退出 / N 丢弃修改 / C 取消
-Ctrl+G / F1   显示/关闭内置帮助
-Ctrl+K        剪切当前行    Ctrl+U  粘贴已剪切的行
-Ctrl+W        向后搜索文本（循环查找，再按一次 ^W 继续下一个匹配）
-Ctrl+C        取消当前提示 / 显示当前行列位置
-```
-
-只读文件（`root` 属主，如 `readme.txt`）可打开查看，状态栏标记 `[只读]`，修改会被拒绝并提示用 `sudo`；桌面上的图形「编辑器」应用仍保留，可从桌面图标打开。
-
-### .wct 脚本
-
-用 `run FILE.wct` 执行脚本。内置示例在 `/home/wct/demo.wct`：
-
-```bash
-run demo.wct
-```
-
-支持的行：
-
-```text
-# 注释
-set NAME VALUE
-echo TEXT $NAME
-cd PATH
-pwd
-ls [PATH]
-cat FILE
-write FILE TEXT
-mkdir DIR
-rm FILE
-theme ubuntu|wct|matrix|amber|ice
-font N|next
-hw
-mem 128
-mem free
-sleep 1..5
-while CONDITION
-  ...
-end
-inc NAME [N]
-break
-continue
-clear
-date
-linux
-```
-
-### while 循环
-
-```text
-set i 0
-while $i < 5
-  echo Count: $i
-  inc i
-end
-echo Done.
-```
-
-支持的条件：
-
-```text
-while true
-while $i < 5
-while $i <= 5
-while $i == 5
-while $i != 5
-while $i > 0
-while exists \path\file
-```
-
-`inc NAME [N]` 让数值变量增加 N（默认 1）。循环体用 `end` 结束；支持 `break` 和 `continue`，最多执行 10000 次防止死循环。内置示例：`/home/wct/while.wct`。
-
-示例：
-
-```text
-theme matrix
-set PROJECT wct-demo
-echo Building $PROJECT
-cd \home\wct
-write readme.txt Hello from WCT script
-cat readme.txt
-```
-
-脚本中的变量会在 `echo` 和普通命令参数中展开。
-
-## 构建 USB 镜像
+### 编译内核
 
 ```powershell
-# 只编译原生 Multiboot2 内核 -> dist\WCT-OS-kernel.elf
-.\build-kernel.ps1
-
-# 一键编译内核 + GRUB standalone + 64 MiB USB 镜像 -> dist\WCT-OS-2.0-USB.img
-.\build-usb.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-kernel.ps1
 ```
 
-依赖：MinGW-w64（`gcc`/`ld`/`objcopy`，x86_64）、Python 3、GRUB x86_64-efi 的 `grub-mkstandalone` 与模块目录。脚本会自动查找常见路径，也可用环境变量 `WCT_MINGW`、`WCT_PYTHON`、`WCT_GRUB_DIR` 指定。
+流程：Git Bash 调用 `kernel/mp/Makefile` 编译 MicroPython → MinGW 编译 `boot.S` 与 `kernel.c` → PE 链接 → `tools/pe2elf.py` 转为 Multiboot2 ELF64，输出 `dist\WCT-OS-kernel.elf`。
 
-## 许可证
+### 生成 U 盘镜像
 
-Copyright (C) 2026 aqtwWCT95
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-usb.ps1 -SizeMB 128 -Output 'dist\WCT-OS-2.0-USB.img'
+```
 
-本项目采用 **GNU Affero General Public License v3.0（AGPL-3.0-only）** 开源，详见根目录 `LICENSE` 文件。分发、修改或通过网络提供本项目或其衍生作品时，须遵守 AGPLv3 的源码公开与相同许可要求。
+脚本会：
+
+1. 调用 `build-kernel.ps1` 编译内核；
+2. 用 `tools/mkvideo.py` 生成 720/768/900/1080/1440/1024 六份 ELF；
+3. 用 `grub-mkstandalone` 打包 `BOOTX64.EFI`，内置 `grub.cfg`、busybox、GRUB 字体与六份内核；
+4. 写入 `WCTRES.CFG` 默认 720p；
+5. 用 `linux/make_wct_image.py` 生成 GPT + FAT32 ESP + 1 MiB `WCTSTORE` 镜像。
+
+### 烧录到 U 盘
+
+见[快速开始](#烧录到-u-盘)。注意 `dd` 会直接覆写物理磁盘，务必先确认 `PhysicalDriveN` 对应 U 盘。
+
+## 开发文档
+
+完整开发手册见 [`docs/DEVELOPER.md`](docs/DEVELOPER.md)，包含：
+
+- 源码架构与启动流程；
+- 内核各子系统（显示、窗口、输入法、存储、USB、网络、浏览器、Ring3、MicroPython）的实现说明；
+- 构建链、镜像布局、QEMU 自动化测试方法；
+- 新增应用/驱动/HTML 标签或 CSS 属性的扩展指南；
+- 已知限制与路线图。
+
+内核模块速查见 [`kernel/README.md`](kernel/README.md)。
+
+## 已知限制
+
+- **仅支持 UEFI 启动**，需关闭 Secure Boot；不提供 Legacy BIOS 引导。
+- **WiFi/RTL8192FU 未实现**；仅支持有线 PCI/USB 网卡。
+- **HTTPS/TLS 未实现**；浏览器与 `http`/`wget` 仅支持 HTTP。
+- 浏览器不支持 JavaScript、完整 flex/grid/position、伪类/属性选择器、图片解码与音视频。
+- 桌面 GUI 应用运行在 ring0 协同式协程中；Ring3 抢占式调度目前用于独立用户进程子系统。
+- Linux ABI 兼容层为实验状态，部分程序收尾可能崩溃；Windows PE 兼容层未实现。
+- 无 NVMe 驱动；USB 大容量存储基于 xHCI 根端口，未完整支持 USB Hub 级联存储设备。
+- FAT32 用户空间受镜像容量与 RAMFS 缓存限制（最多 24 项、单文件 512 KiB）。
+- 开源协议为 **AGPLv3**，修改与分发需遵守 AGPLv3 条款。

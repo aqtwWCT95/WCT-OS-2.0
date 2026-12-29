@@ -11,9 +11,10 @@
 #define WM_POOL_WORDS (4 * 1024 * 1024)   /* 16 MiB window-canvas pool (fits a maximized 1080p window + other apps) */
 #define WM_KEY 0x00FF00FEu                 /* transparent key colour in window canvases */
 
-enum { APP_TERMINAL = 0, APP_FILES, APP_EDITOR, APP_CALC, APP_THEMES, APP_MONITOR, APP_CLOCK, APP_SYSTEM, APP_SETTINGS, APP_HELP, APP_GAMES, APP_PAINT, APP_COUNT };
+enum { APP_TERMINAL = 0, APP_FILES, APP_EDITOR, APP_CALC, APP_THEMES, APP_MONITOR, APP_CLOCK, APP_SYSTEM, APP_SETTINGS, APP_HELP, APP_GAMES, APP_PAINT, APP_BROWSER, APP_COUNT };
 static void app_games(void);
 static void app_paint(void);
+static void app_browser(void);
 
 typedef struct {
     const char *title;
@@ -23,7 +24,7 @@ typedef struct {
 } WmApp;
 
 static void wm_ent_terminal(int a) { (void)a; app_terminal(); }
-static void wm_ent_files(int a) { if (a >= 0 && a < ramfs_n) { if (ramfs[a].is_dir) app_files_at(a); else app_files_view(a); } else app_files(); }
+static void wm_ent_files(int a) { if (ramfs_is_bmp(a)) { app_bmp_view(a); return; } if (a >= 0 && a < ramfs_n) { if (ramfs[a].is_dir) app_files_at(a); else app_files_view(a); } else app_files(); }
 static void wm_ent_editor(int a) { if (a >= 0 && a < ramfs_n && !ramfs[a].is_dir) app_editor_file(a); else app_editor(); }
 static void wm_ent_calc(int a) { (void)a; app_calc(); }
 static void wm_ent_themes(int a) { (void)a; app_themes(); }
@@ -33,7 +34,8 @@ static void wm_ent_system(int a) { (void)a; app_system(); }
 static void wm_ent_settings(int a) { (void)a; app_settings(); }
 static void wm_ent_help(int a) { (void)a; app_help(); }
 static void wm_ent_games(int a) { (void)a; app_games(); }
-static void wm_ent_paint(int a) { (void)a; app_paint(); }
+static void wm_ent_paint(int a) { if (ramfs_is_bmp(a)) app_bmp_view(a); else app_paint(); }
+static void wm_ent_browser(int a) { (void)a; app_browser(); }
 
 static const WmApp wm_apps[APP_COUNT] = {
     { "终端",   900, 580, 62,  92,  96, 1, "GUI 终端窗口 (wctsh)",          "terminal", wm_ent_terminal },
@@ -47,7 +49,8 @@ static const WmApp wm_apps[APP_COUNT] = {
     { "设置",   720, 620, 146, 72,  64, 0, "系统设置 (账户/密码/外观/拖动)",  "settings", wm_ent_settings },
     { "帮助",   640, 560, 212, 150, 32, 0, "桌面帮助窗口",                   "help",     wm_ent_help },
     { "游戏",   760, 600, 118,  64, 92, 0, "经典小游戏 (贪吃蛇/2048/扫雷)",   "games",    wm_ent_games },
-    { "画图",   780, 600, 108,  64, 72, 0, "画图 (鼠标绘制)",                "paint",    wm_ent_paint },
+    { "画图",   900, 640, 108,  52, 72, 0, "画图 (鼠标绘制/保存图片/缩放)",     "paint",    wm_ent_paint },
+    { "浏览器", 1000, 660, 38, 22, 96, 1, "WCT Web 浏览器 (HTTP/网页)",        "browser",  wm_ent_browser },
 };
 
 /* ---- window canvas pool ---- */
@@ -70,6 +73,10 @@ static void wm_free_buf(u32 *p) {
     for (int i = 0; i < wm_blk_n; i++)
         if (&wm_pool[wm_blks[i].off] == p) { if (wm_blks[i].used) wm_used_words -= wm_blks[i].size; wm_blks[i].used = 0; return; }
 }
+/* off-screen strip back-buffer: compose dirty rect in RAM then flush once to the framebuffer (no flicker/tearing) */
+#define WM_COMP_W 2560
+#define WM_COMP_H 128
+static u32 wm_comp_buf[WM_COMP_W * WM_COMP_H];
 
 typedef struct {
     int used, app, arg, alive, waiting, minimized, launched;
@@ -99,11 +106,23 @@ static int wm_last_theme = -1;
 #define DOCK_YOFF 100                    /* dock top = fb_h - 100; power button sits below it */
 static int dock_hx0[DOCK_MAX], dock_hx1[DOCK_MAX], dock_hid[DOCK_MAX], dock_hn;
 static int dock_x0, dock_y0, dock_w;
+/* ---- dock motion state: intro slide-up, per-icon slide/pop, hover lift ---- */
+static int dock_anim_x[160], dock_anim_pop[160], dock_anim_hover[160];
+static u8 dock_anim_seen[160];
+static int dock_intro_p = 256;
+static int dock_bar_w_anim, dock_bar_w_seen;
+static u64 dock_anim_last;
+/* window open/close animation (one window at a time; synchronous zoom+fade) */
+static int wm_anim_active, wm_anim_slot = -1, wm_anim_p = 256, wm_anim_suppress;
 extern void wct_ctx_switch(void **old_sp, void *new_sp);
 
 static void wm_trampoline(void);
 static int wm_resume(int slot, int ev);
 static void wm_repaint_all(void);
+static void wm_repaint_rect(int rx, int ry, int rw, int rh);
+static void wm_repaint_win(int slot);
+static void wm_repaint_dock(void);
+static int wm_anim_play(int slot, int opening);
 
 static void wm_putpx(int x, int y, u32 c) {
     fb_pixel(x, y, c);
@@ -112,14 +131,76 @@ static void wm_blit(Win *w) {
     if (!w->buf) return;
     int bw = w->w + 2 * WM_PAD, bh = w->h + 2 * WM_PAD;
     int ox = w->x - WM_PAD, oy = w->y - WM_PAD;
-    for (int j = 0; j < bh; j++) {
+    int cx0, cy0, cx1, cy1;
+    fb_clip_bounds(&cx0, &cy0, &cx1, &cy1);
+    if (ox + bw <= cx0 || ox >= cx1 || oy + bh <= cy0 || oy >= cy1) return;
+    int j0 = cy0 - oy; if (j0 < 0) j0 = 0;
+    int j1 = cy1 - oy; if (j1 > bh) j1 = bh;
+    int ci0 = cx0 - ox; if (ci0 < 0) ci0 = 0;
+    int ci1 = cx1 - ox; if (ci1 > bw) ci1 = bw;
+    for (int j = j0; j < j1; j++) {
         int sy = oy + j;
         if (sy < 0 || sy >= (int)fb_h) continue;
         u32 *src = w->buf + j * bw;
-        int i0 = 0, i1 = bw;
+        int i0 = ci0, i1 = ci1;
         if (ox < 0) i0 = -ox;
         if (ox + bw > (int)fb_w) i1 = (int)fb_w - ox;
+        if (i0 < 0) i0 = 0;
+        if (i1 > bw) i1 = bw;
         for (int i = i0; i < i1; i++) { u32 c = src[i]; if (c != WM_KEY) fb_pixel(ox + i, sy, c); }
+    }
+}
+/* ---- window open/close animation: gentle zoom + fade + small upward settle ---- */
+static void wm_anim_rect(const Win *w, int p, int *x0, int *y0, int *x1, int *y1) {
+    if (p <= 0) { *x0 = *y0 = *x1 = *y1 = 0; return; }
+    int bw = w->w + 2 * WM_PAD, bh = w->h + 2 * WM_PAD;
+    int fx = w->x - WM_PAD, fy = w->y - WM_PAD;
+    int sp = 256 - (256 - p) * (256 - p) / 256;
+    int s = 216 + 40 * sp / 256;                 /* 216..256 (84% -> 100%) */
+    int dw = bw * s / 256, dh = bh * s / 256;
+    if (dw < 16) dw = 16;
+    if (dh < 16) dh = 16;
+    int cx = fx + bw / 2, cy = fy + bh / 2;
+    int dy = (256 - p) * 12 / 256;               /* settles upward 12px on open */
+    *x0 = cx - dw / 2; *y0 = cy - dh / 2 + dy;
+    *x1 = *x0 + dw; *y1 = *y0 + dh;
+}
+static void wm_blit_anim(Win *w) {
+    int p = wm_anim_p;
+    if (p >= 256) { wm_blit(w); return; }
+    if (p <= 0 || !w->buf) return;
+    int bw = w->w + 2 * WM_PAD, bh = w->h + 2 * WM_PAD;
+    int dx0, dy0, dx1, dy1;
+    wm_anim_rect(w, p, &dx0, &dy0, &dx1, &dy1);
+    int dw = dx1 - dx0, dh = dy1 - dy0;
+    if (dw <= 0 || dh <= 0) return;
+    int cx0, cy0, cx1, cy1;
+    fb_clip_bounds(&cx0, &cy0, &cx1, &cy1);
+    int sx0 = dx0 > cx0 ? dx0 : cx0, sy0 = dy0 > cy0 ? dy0 : cy0;
+    int sx1 = dx1 < cx1 ? dx1 : cx1, sy1 = dy1 < cy1 ? dy1 : cy1;
+    if (sx0 < 0) sx0 = 0;
+    if (sy0 < 0) sy0 = 0;
+    if (sx1 > (int)fb_w) sx1 = (int)fb_w;
+    if (sy1 > (int)fb_h) sy1 = (int)fb_h;
+    if (sx0 >= sx1 || sy0 >= sy1) return;
+    int alpha = p;
+    int mw = sx1 - sx0;
+    if (mw > 2560) mw = 2560;
+    static int anim_xmap[2566];
+    for (int i = 0; i < mw; i++) anim_xmap[i] = (i + sx0 - dx0) * bw / dw;
+    for (int yy = sy0; yy < sy1; yy++) {
+        int sy = (yy - dy0) * bh / dh;
+        if (sy < 0 || sy >= bh) continue;
+        u32 *row = w->buf + sy * bw;
+        for (int i = 0; i < mw; i++) {
+            int sx = anim_xmap[i];
+            if (sx < 0 || sx >= bw) continue;
+            u32 c = row[sx];
+            if (c == WM_KEY) continue;
+            int xx = sx0 + i;
+            if (alpha >= 256) fb_pixel(xx, yy, c);
+            else fb_pixel(xx, yy, mixc(fb_getpx(xx, yy), c, alpha));
+        }
     }
 }
 static void wm_save_ctx(Win *w) {
@@ -203,6 +284,7 @@ static int wm_find_app(int app) {
 static void wm_close_slot(int slot) {
     Win *w = &wm_wins[slot];
     if (!w->used) return;
+    if (wm_active && !wm_anim_suppress && !w->minimized) wm_anim_play(slot, 0);
     wm_z_remove(slot);
     wm_free_buf(w->buf);
     k_memset(w, 0, sizeof(Win));
@@ -210,7 +292,10 @@ static void wm_close_slot(int slot) {
     if (wm_cur == slot) wm_cur = -1;
 }
 static void wm_close_all(void) {
+    wm_anim_suppress = 1;
+    wm_anim_active = 0; wm_anim_slot = -1; wm_anim_p = 256;
     for (int i = 0; i < WM_MAX; i++) if (wm_wins[i].used) { wm_z_remove(i); wm_free_buf(wm_wins[i].buf); k_memset(&wm_wins[i], 0, sizeof(Win)); }
+    wm_anim_suppress = 0;
     wm_nz = 0; wm_focus = -1; wm_cur = -1;
     wm_blk_n = 0; wm_pool_top = 0; wm_used_words = 0;
     wm_unbind();
@@ -225,7 +310,8 @@ static int wm_open(int app, int arg) {
         if (ex >= 0) {
             wm_wins[ex].minimized = 0;
             wm_raise(ex);
-            wm_repaint_all();
+            wm_repaint_dock();
+            if (!wm_anim_play(ex, 1)) wm_repaint_win(ex);
             return ex;
         }
     }
@@ -244,9 +330,9 @@ static int wm_open(int app, int arg) {
     w->x = ((int)fb_w - w->w) / 2 + cascade;
     w->y = ((int)fb_h - w->h) / 2 - 24 + cascade;
     int maxx = (int)fb_w - w->w; if (maxx < 0) maxx = 0;
-    int maxy = (int)fb_h - 106 - w->h; if (maxy < 40) maxy = 40;
+    int maxy = (int)fb_h - w->h - 4; if (maxy < 40) maxy = 40;
     if (w->x > maxx) w->x = maxx; if (w->x < 0) w->x = 0;
-    if (w->y > maxy) w->y = maxy; if (w->y < 40) w->y = 40;
+    if (w->y > maxy) w->y = maxy; if (w->y < 0) w->y = 0;
     w->s_win_x = w->x; w->s_win_y = w->y; w->s_win_w = w->w; w->s_win_h = w->h;
     w->s_cx0 = w->s_cy0 = w->s_cx1 = w->s_cy1 = -1;
     w->s_cx20 = w->s_cy20 = w->s_cx21 = w->s_cy21 = -1;
@@ -257,7 +343,8 @@ static int wm_open(int app, int arg) {
     wm_focus = slot;
     if (app == APP_TERMINAL) { wm_blink_on = 1; wm_blink_sec = -1; }
     wm_enter(slot);              /* run until first ui_get_event() yield (draws its window) */
-    wm_repaint_all();
+    wm_repaint_dock();
+    if (!wm_anim_play(slot, 1)) wm_repaint_win(slot);
     return slot;
 }
 static int wm_resume(int slot, int ev) {
@@ -285,6 +372,7 @@ static int wm_min_w(int app) {
     case APP_HELP:     return 580;
     case APP_GAMES:    return 620;
     case APP_PAINT:    return 660;
+    case APP_BROWSER:  return 680;
     }
     return 320;
 }
@@ -302,6 +390,7 @@ static int wm_min_h(int app) {
     case APP_HELP:     return 520;
     case APP_GAMES:    return 500;
     case APP_PAINT:    return 500;
+    case APP_BROWSER:  return 420;
     }
     return 280;
 }
@@ -334,10 +423,11 @@ static int wm_apply_geom(int slot, int nx, int ny, int nw, int nh, int ev) {
 static void wm_toggle_max(int slot) {
     Win *w = &wm_wins[slot];
     if (!w->used) return;
+    int ox = w->x, oy = w->y, ow = w->w, oh = w->h;
     int ok = 0;
     if (!w->maxed) {
-        int nx = 0, ny = 38;
-        int nw = (int)fb_w, nh = (int)fb_h - 38 - 100;
+        int nx = 0, ny = 0;
+        int nw = (int)fb_w, nh = (int)fb_h;
         int minw = wm_min_w(w->app), minh = wm_min_h(w->app);
         if (nw < minw) nw = minw;
         if (nh < minh) nh = minh;
@@ -348,7 +438,13 @@ static void wm_toggle_max(int slot) {
         ok = wm_apply_geom(slot, w->rest_x, w->rest_y, w->rest_w, w->rest_h, EV_RESIZE);
         if (ok) w->maxed = 0;
     }
-    wm_repaint_all();
+    if (ok) {
+        int x0 = ox < w->x ? ox : w->x, y0 = oy < w->y ? oy : w->y;
+        int x1 = ox + ow > w->x + w->w ? ox + ow : w->x + w->w;
+        int y1 = oy + oh > w->y + w->h ? oy + oh : w->y + w->h;
+        wm_repaint_rect(x0 - WM_PAD - 2, y0 - WM_PAD - 2, x1 - x0 + 2 * WM_PAD + 4, y1 - y0 + 2 * WM_PAD + 4);
+        wm_repaint_dock();
+    }
 }
 
 /* ---- floating dock: pinned apps/files + running apps, icon-only; red dot = running, red line = minimized ---- */
@@ -409,7 +505,7 @@ static int dock_running(int app, int *any_visible) {
 static void wm_dock_activate(int id) {
     if (id >= 100) {
         int e = id - 100;
-        if (e >= 0 && e < ramfs_n) wm_open(APP_FILES, e);
+        if (e >= 0 && e < ramfs_n) wm_open(ramfs_is_bmp(e) ? APP_PAINT : APP_FILES, e);
         return;
     }
     if (id < 0 || id >= APP_COUNT) return;
@@ -423,44 +519,183 @@ static void wm_dock_activate(int id) {
     if (w->minimized) {
         for (int i = 0; i < WM_MAX; i++) if (wm_wins[i].used && wm_wins[i].app == id) wm_wins[i].minimized = 0;
         wm_raise(top);
+        for (int i = 0; i < WM_MAX; i++) if (wm_wins[i].used && wm_wins[i].app == id) wm_repaint_win(i);
     } else if (wm_focus == top) {
-        for (int i = 0; i < WM_MAX; i++) if (wm_wins[i].used && wm_wins[i].app == id) wm_wins[i].minimized = 1;
+        int rs[WM_MAX], rn = 0;
+        for (int i = 0; i < WM_MAX; i++) if (wm_wins[i].used && wm_wins[i].app == id) { wm_wins[i].minimized = 1; rs[rn++] = i; }
         wm_focus = wm_top(1);
+        for (int k = 0; k < rn; k++) wm_repaint_win(rs[k]);
     } else {
         wm_raise(top);
+        wm_repaint_win(top);
     }
-    wm_repaint_all();
+    wm_repaint_dock();
+}
+static void dock_measure(int W, const int *ids, int n, int *slot_o, int *w_o, int *x0_o) {
+    (void)ids;
+    int slot = DOCK_SLOT;
+    if (n > 0 && n * slot + 24 > W - 40) slot = (W - 64) / n;
+    if (slot < 30) slot = 30;
+    int w = n * slot + 20;
+    if (w > W - 8) w = W - 8;
+    if (w < 24) w = 24;
+    *slot_o = slot; *w_o = w; *x0_o = (W - w) / 2;
+}
+static int dock_ease_step(int cur, int tgt, int dt, int ms) {
+    int diff = tgt - cur;
+    if (diff == 0) return cur;
+    int step = diff * dt / ms;
+    if (step == 0) step = diff > 0 ? 1 : -1;
+    int n = cur + step;
+    if ((diff > 0 && n > tgt) || (diff < 0 && n < tgt)) n = tgt;
+    return n;
+}
+static void dock_anim_init(void) {
+    for (int i = 0; i < 160; i++) { dock_anim_seen[i] = 0; dock_anim_x[i] = 0; dock_anim_pop[i] = 0; dock_anim_hover[i] = 0; }
+    dock_intro_p = 0; dock_bar_w_anim = 0; dock_bar_w_seen = 0; dock_anim_last = desk_rdtsc();
+}
+/* per-frame dock animation: slide-up intro, smooth icon reflow/pop and hover lift */
+static void dock_anim_tick(void) {
+    if (!wm_active) return;
+    u64 now = desk_rdtsc();
+    int dt = (int)desk_ms_ticks(now - dock_anim_last);
+    if (dt < 16) return;
+    if (dt > 50) dt = 50;
+    dock_anim_last = now;
+    int changed = 0;
+    if (dock_intro_p < 256) { dock_intro_p += dt * 256 / 420; if (dock_intro_p > 256) dock_intro_p = 256; changed = 1; }
+    int ids[DOCK_MAX];
+    int n = dock_build(ids);
+    int slot, w, x0;
+    dock_measure((int)fb_w, ids, n, &slot, &w, &x0);
+    if (!dock_bar_w_seen) { dock_bar_w_seen = 1; dock_bar_w_anim = w; }
+    if (dock_bar_w_anim != w) { dock_bar_w_anim = dock_ease_step(dock_bar_w_anim, w, dt, 110); changed = 1; }
+    int y0 = (int)fb_h - DOCK_YOFF;
+    int hover_id = -1;
+    if (ms_y >= y0 - 8 && ms_y <= y0 + DOCK_H + 6) {
+        for (int i = 0; i < n; i++) {
+            int sx = x0 + 10 + i * slot;
+            if (ms_x >= sx && ms_x < sx + slot) { hover_id = ids[i]; break; }
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        int id = ids[i], tx = x0 + 10 + i * slot;
+        if (!dock_anim_seen[id]) {
+            dock_anim_seen[id] = 1; dock_anim_x[id] = tx;
+            dock_anim_pop[id] = 0; dock_anim_hover[id] = 0; changed = 1;
+        } else if (dock_anim_x[id] != tx) {
+            dock_anim_x[id] = dock_ease_step(dock_anim_x[id], tx, dt, 110); changed = 1;
+        }
+        if (dock_anim_pop[id] < 256) { dock_anim_pop[id] += dt * 256 / 220; if (dock_anim_pop[id] > 256) dock_anim_pop[id] = 256; changed = 1; }
+    }
+    for (int id = 0; id < 160; id++) if (dock_anim_seen[id]) {
+        int tgt = (id == hover_id) ? 256 : 0;
+        if (dock_anim_hover[id] != tgt) { dock_anim_hover[id] = dock_ease_step(dock_anim_hover[id], tgt, dt, 90); changed = 1; }
+    }
+    if (changed) wm_repaint_dock();
+}
+static u32 wm_blend1(int x, int y, u32 tint, int alpha) {
+    u32 bg = fb_getpx(x, y);
+    return mixc(bg, tint, alpha);
+}
+/* alpha-blended rounded rect with vertical gradient (true see-through glass) */
+static void wm_glass_round(int x, int y, int w, int h, int r, u32 ctop, u32 cbot, int alpha) {
+    if (w <= 0 || h <= 0) return;
+    if (r * 2 > h) r = h / 2;
+    if (r * 2 > w) r = w / 2;
+    int cx0, cy0, cx1, cy1;
+    fb_clip_bounds(&cx0, &cy0, &cx1, &cy1);
+    int jx0 = y < cy0 ? cy0 - y : 0, jx1 = y + h > cy1 ? cy1 - y : h;
+    for (int j = jx0; j < jx1; j++) {
+        int inset = 0;
+        if (r > 0) {
+            int d;
+            if (j < r) { d = r - j; inset = r - g_sqrt(r * r - d * d); }
+            else if (j >= h - r) { d = j - (h - r) + 1; inset = r - g_sqrt(r * r - d * d); }
+        }
+        int i0 = inset, i1 = w - inset;
+        if (x + i0 < cx0) i0 = cx0 - x;
+        if (x + i1 > cx1) i1 = cx1 - x;
+        if (i0 >= i1) continue;
+        u32 tint = mixc(ctop, cbot, h > 1 ? j * 255 / (h - 1) : 0);
+        int py = y + j;
+        for (int i = i0; i < i1; i++) {
+            int px = x + i;
+            fb_pixel(px, py, wm_blend1(px, py, tint, alpha));
+        }
+    }
+}
+static void wm_blend_hline(int x, int y, int w, u32 tint, int alpha) {
+    int cx0, cy0, cx1, cy1;
+    fb_clip_bounds(&cx0, &cy0, &cx1, &cy1);
+    if (y < cy0 || y >= cy1) return;
+    int i0 = 0, i1 = w;
+    if (x + i0 < cx0) i0 = cx0 - x;
+    if (x + i1 > cx1) i1 = cx1 - x;
+    for (int i = i0; i < i1; i++) {
+        int px = x + i;
+        fb_pixel(px, y, wm_blend1(px, y, tint, alpha));
+    }
+}
+/* dock stores app ids; draw_icon() uses legacy desktop icon numbering
+ * (9=games,10=paint,11=browser,12=help) */
+static int wm_icon_id_for_app(int app) {
+    if (app == APP_HELP) return 12;
+    if (app == APP_GAMES) return 9;
+    if (app == APP_PAINT) return 10;
+    if (app == APP_BROWSER) return 11;
+    return app;
 }
 static void wm_draw_dock(int W, int H, int xp, const Pal *p) {
     int ids[DOCK_MAX];
     int n = dock_build(ids);
-    int slot = DOCK_SLOT;
-    if (n > 0 && n * slot + 24 > W - 40) slot = (W - 64) / n;
-    if (slot < 30) slot = 30;
+    int slot, w, x0;
+    dock_measure(W, ids, n, &slot, &w, &x0);
     int isz = DOCK_ICON; if (isz > slot - 10) isz = slot - 10;
-    int w = n * slot + 20;
-    int x0 = (W - w) / 2, y0 = H - DOCK_YOFF, h = DOCK_H;
+    int y0 = H - DOCK_YOFF, h = DOCK_H;
     dock_x0 = x0; dock_y0 = y0; dock_w = w;
-    u32 bg = xp ? g_rgb(30,96,214) : mixc(p->panel, p->w1, 88);
-    u32 rim = xp ? g_rgb(126,182,255) : mixc(p->panel, p->accent2, 110);
-    g_round(x0 + 2, y0 + 5, w, h, 20, xp ? g_rgb(16,56,160) : mixc(p->w1, 0x000000, 110));
-    g_round(x0, y0, w, h, 20, bg);
-    g_round(x0 + 1, y0 + 1, w - 2, h - 2, 19, bg);
-    g_fill(x0 + 20, y0 + 1, w - 40, 1, mixc(bg, 0xFFFFFF, 130));
-    g_fill(x0 + 24, y0 + h - 2, w - 48, 1, rim);
+    int intro = dock_intro_p; if (intro > 256) intro = 256;
+    if (intro < 0) intro = 0;
+    int dy = y0 + (256 - intro) * 54 / 256;
+    int bw = dock_bar_w_anim ? dock_bar_w_anim : w;
+    if (bw < 24) bw = 24; if (bw > W - 8) bw = W - 8;
+    int bx0 = (W - bw) / 2;
+    int alpha = 62 + 95 * intro / 256;      /* 62..157: translucent glass */
+    u32 gt = xp ? g_rgb(74, 142, 242) : mixc(p->panel, p->w1, 105);
+    u32 gb = xp ? g_rgb(22, 88, 214) : mixc(p->panel, 0x000000, 88);
+    u32 rim = xp ? g_rgb(156, 204, 255) : mixc(p->panel, p->accent2, 125);
+    wm_glass_round(bx0 + 2, dy + 5, bw, h, 20, 0x000000, 0x000000, 40);
+    wm_glass_round(bx0, dy, bw, h, 20, gt, gb, alpha);
+    wm_blend_hline(bx0 + 20, dy + 1, bw - 40, 0xFFFFFF, 120 + intro * 40 / 256);
+    wm_blend_hline(bx0 + 24, dy + h - 2, bw - 48, rim, 140 + intro * 50 / 256);
     dock_hn = 0;
     for (int i = 0; i < n; i++) {
         int id = ids[i];
         int sx = x0 + 10 + i * slot;
-        int ix = sx + (slot - isz) / 2, iy = y0 + (h - isz) / 2;
+        int ax = dock_anim_seen[id] ? dock_anim_x[id] : sx;
+        int pop = dock_anim_seen[id] ? dock_anim_pop[id] : 256;
+        int hf = dock_anim_hover[id];
         int running = 0, visible = 0;
         if (id < 100) running = dock_running(id, &visible);
         int focused = (id < 100 && wm_focus >= 0 && wm_wins[wm_focus].used && wm_wins[wm_focus].app == id && !wm_wins[wm_focus].minimized);
-        if (focused) g_round(sx + 2, y0 + 7, slot - 4, h - 14, 12, xp ? g_rgb(60,126,236) : mixc(bg, p->accent, 95));
-        if (id < 100) draw_icon(id, ix, iy, isz);
-        else draw_fs_icon(ramfs[id - 100].is_dir, ix, iy, isz);
-        if (running && visible) g_circle(ix + isz - 1, iy + isz - 1, 4, 0xFF3B30);
-        if (running && !visible) g_fill(sx + slot / 2 - 12, y0 + h - 8, 24, 3, 0xFF3B30);
+        if (focused) {
+            u32 ft = xp ? g_rgb(118, 178, 255) : mixc(p->accent, p->w1, 95);
+            wm_glass_round(ax + 2, dy + 7, slot - 4, h - 14, 12, ft, ft, 78 + hf * 50 / 256);
+        }
+        if (hf > 0) {
+            u32 ht = xp ? g_rgb(164, 210, 255) : mixc(p->accent2, 0xFFFFFF, 85);
+            wm_glass_round(ax + 3, dy + 5, slot - 6, h - 10, 14, ht, ht, hf * 105 / 256);
+        }
+        int sz = (isz * (150 + 106 * pop / 256)) / 256;
+        if (sz < 12) sz = 12;
+        int lift = (hf * 7) / 256;
+        if (hf > 0) sz += (hf * 5) / 256;
+        if (sz > slot - 6) sz = slot - 6;
+        int ix = ax + (slot - sz) / 2, iy = dy + (h - sz) / 2 - lift;
+        if (id < 100) draw_icon(wm_icon_id_for_app(id), ix, iy, sz);
+        else draw_fs_icon(ramfs[id - 100].is_dir, ix, iy, sz);
+        if (running && visible) g_circle(ix + sz - 1, iy + sz - 1, 4, 0xFF3B30);
+        if (running && !visible) g_fill(ax + slot / 2 - 12, dy + h - 8, 24, 3, 0xFF3B30);
         dock_hx0[dock_hn] = sx; dock_hx1[dock_hn] = sx + slot; dock_hid[dock_hn] = id; dock_hn++;
     }
     /* power button centered under the dock */
@@ -476,16 +711,116 @@ static void wm_draw_taskbar(void) {
     const Pal *p = pal();
     wm_draw_dock((int)fb_w, (int)fb_h, ui_is_xp(), p);
 }
+/* dirty-rect compositor: compose desktop + windows + dock in an off-screen strip buffer,
+ * then copy the finished strip to the framebuffer once (no intermediate flicker / black frames) */
+static void wm_repaint_rect(int rx, int ry, int rw, int rh) {
+    if (!wm_active) return;
+    int x0 = rx, y0 = ry, x1 = rx + rw, y1 = ry + rh;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (int)fb_w) x1 = (int)fb_w;
+    if (y1 > (int)fb_h) y1 = (int)fb_h;
+    if (x0 >= x1 || y0 >= y1) return;
+    if (!ms_cursor_on) ms_enabled = 1;
+    mouse_hide();
+    ms_enabled = 1;
+    for (int ty = y0; ty < y1; ty += WM_COMP_H) {
+        int th = y1 - ty; if (th > WM_COMP_H) th = WM_COMP_H;
+        for (int tx = x0; tx < x1; tx += WM_COMP_W) {
+            int tw = x1 - tx; if (tw > WM_COMP_W) tw = WM_COMP_W;
+            rt_set(wm_comp_buf, tx, ty, tw, th);
+            fb_set_clip(tx, ty, tw, th);
+            draw_desktop();
+            for (int i = 0; i < wm_nz; i++) {
+                int s = wm_z[i]; Win *w = &wm_wins[s];
+                if (!w->used || w->minimized) continue;
+                if (wm_anim_active && s == wm_anim_slot) wm_blit_anim(w);
+                else wm_blit(w);
+            }
+            wm_draw_taskbar();
+            ime_draw_overlay();
+            rt_clear();
+            fb_copy_rect(tx, ty, tw, th, wm_comp_buf, tw);
+        }
+    }
+    fb_clear_clip();
+    wm_last_theme = cur_theme;
+    mouse_show();
+}
+static void wm_repaint_ime(void) {
+    int x, y, w, h;
+    ime_overlay_bounds(&x, &y, &w, &h);
+    wm_repaint_rect(x, y, w, h);
+}
+static void wm_repaint_win(int slot) {
+    if (slot < 0 || slot >= WM_MAX) return;
+    Win *w = &wm_wins[slot];
+    if (!w->used) return;
+    int pad = WM_PAD + 2;
+    wm_repaint_rect(w->x - pad, w->y - pad, w->w + 2 * pad, w->h + 2 * pad);
+}
+/* union of two window footprints (old + new position/size) */
+static void wm_repaint_union(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh) {
+    int x0 = ax < bx ? ax : bx, y0 = ay < by ? ay : by;
+    int x1 = ax + aw > bx + bw ? ax + aw : bx + bw;
+    int y1 = ay + ah > by + bh ? ay + ah : by + bh;
+    int pad = WM_PAD + 2;
+    wm_repaint_rect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+}
+static void wm_repaint_dock(void) {
+    int W = (int)fb_w, H = (int)fb_h;
+    int ids[DOCK_MAX];
+    int n = dock_build(ids);
+    int slot, w, x0;
+    dock_measure(W, ids, n, &slot, &w, &x0);
+    int bw = dock_bar_w_anim ? dock_bar_w_anim : w;
+    int maxw = bw > w ? bw : w;
+    int pad = 20;
+    int rx = W / 2 - maxw / 2 - pad, rw = maxw + 2 * pad;
+    int ry = H - DOCK_YOFF - 18, rh = H - ry;
+    wm_repaint_rect(rx, ry, rw, rh);
+}
+/* play window zoom/fade open or close animation using only dirty-rect strip composition */
+static int wm_anim_play(int slot, int opening) {
+    if (!wm_active || wm_anim_suppress || slot < 0 || slot >= WM_MAX) return 0;
+    Win *w = &wm_wins[slot];
+    if (!w->used || w->minimized) return 0;
+    int steps = opening ? 10 : 8;
+    int px0 = 0, py0 = 0, px1 = 0, py1 = 0, has_prev = 0;
+    if (!opening) { wm_anim_rect(w, 256, &px0, &py0, &px1, &py1); has_prev = 1; }
+    wm_anim_active = 1; wm_anim_slot = slot;
+    for (int f = 0; f <= steps; f++) {
+        int t = f * 256 / steps;
+        int p = opening ? t : 256 - t;
+        int nx0 = 0, ny0 = 0, nx1 = 0, ny1 = 0;
+        if (p > 0) wm_anim_rect(w, p, &nx0, &ny0, &nx1, &ny1);
+        int rx0 = 0, ry0 = 0, rx1 = 0, ry1 = 0, has_r = 0;
+        if (has_prev) { rx0 = px0; ry0 = py0; rx1 = px1; ry1 = py1; has_r = 1; }
+        if (nx1 > nx0 && ny1 > ny0) {
+            if (has_r) {
+                if (nx0 < rx0) rx0 = nx0; if (ny0 < ry0) ry0 = ny0;
+                if (nx1 > rx1) rx1 = nx1; if (ny1 > ry1) ry1 = ny1;
+            } else { rx0 = nx0; ry0 = ny0; rx1 = nx1; ry1 = ny1; has_r = 1; }
+        }
+        if (has_r) {
+            wm_anim_p = p;
+            wm_repaint_rect(rx0 - 2, ry0 - 2, rx1 - rx0 + 4, ry1 - ry0 + 4);
+        }
+        px0 = nx0; py0 = ny0; px1 = nx1; py1 = ny1; has_prev = (nx1 > nx0 && ny1 > ny0);
+        if (f < steps) {
+            u64 until = desk_rdtsc() + desk_tsc_hz / 60;
+            while (desk_rdtsc() < until) { input_poll(); __asm__ volatile("pause"); }
+        }
+    }
+    wm_anim_active = 0; wm_anim_slot = -1; wm_anim_p = 256;
+    return 1;
+}
 /* repaint the focused window straight to the screen while an app is in a mouse-drag loop */
 static void wm_live_flush(void) {
     if (!wm_active || wm_cur < 0 || !wm_wins[wm_cur].used) return;
     Win *w = &wm_wins[wm_cur];
     rt_clear();
-    mouse_hide();
-    ms_enabled = 1;
-    wm_blit(w);
-    wm_draw_taskbar();
-    mouse_show();
+    wm_repaint_win(wm_cur);
     rt_set(w->buf, w->x - WM_PAD, w->y - WM_PAD, w->w + 2 * WM_PAD, w->h + 2 * WM_PAD);
     ms_enabled = 0;
 }
@@ -497,18 +832,7 @@ static void wm_live_restore(void) {
     ms_enabled = 0;
 }
 static void wm_repaint_all(void) {
-    if (!ms_cursor_on) ms_enabled = 1;
-    mouse_hide();
-    ms_enabled = 1;
-    draw_desktop();
-    for (int i = 0; i < wm_nz; i++) {
-        int s = wm_z[i]; Win *w = &wm_wins[s];
-        if (!w->used || w->minimized) continue;
-        wm_blit(w);
-    }
-    wm_draw_taskbar();
-    wm_last_theme = cur_theme;
-    mouse_show();
+    wm_repaint_rect(0, 0, (int)fb_w, (int)fb_h);
 }
 
 /* ---- resize hit-testing & ghost-frame edge resize (2px flat outline, like drag) ---- */
@@ -540,7 +864,7 @@ static void wm_resize(int slot, int mx, int my, int mode) {
     int rx1 = ox + ow, by1 = oy + oh;
     int nx = ox, ny = oy, nw = ow, nh = oh;
     int H = (int)fb_h, W = (int)fb_w;
-    int docktop = H - 100;
+    int docktop = H - 4;
     dr_x = ox; dr_y = oy; dr_w = ow; dr_h = oh;
     mouse_hide(); ms_enabled = 1;
     dr_save(); dr_draw(); mouse_show();
@@ -549,7 +873,7 @@ static void wm_resize(int slot, int mx, int my, int mode) {
         int tx0 = ox, ty0 = oy, tx1 = rx1, ty1 = by1;
         if (mode & 1) { tx0 = ms_x; if (tx0 < 0) tx0 = 0; if (tx0 > rx1 - minw) tx0 = rx1 - minw; }
         if (mode & 2) { tx1 = ms_x + 1; if (tx1 > W) tx1 = W; if (tx1 < ox + minw) tx1 = ox + minw; }
-        if (mode & 4) { ty0 = ms_y; if (ty0 < 38) ty0 = 38; if (ty0 > by1 - minh) ty0 = by1 - minh; }
+        if (mode & 4) { ty0 = ms_y; if (ty0 < 0) ty0 = 0; if (ty0 > by1 - minh) ty0 = by1 - minh; }
         if (mode & 8) { ty1 = ms_y + 1; if (ty1 > docktop) ty1 = docktop; if (ty1 < oy + minh) ty1 = oy + minh; }
         nx = tx0; ny = ty0; nw = tx1 - tx0; nh = ty1 - ty0;
         if (nx != dr_x || ny != dr_y || nw != dr_w || nh != dr_h) {
@@ -565,40 +889,39 @@ static void wm_resize(int slot, int mx, int my, int mode) {
     if (nx != ox || ny != oy || nw != ow || nh != oh) {
         wm_apply_geom(slot, nx, ny, nw, nh, EV_RESIZE);
         w->maxed = 0;
+        wm_repaint_union(ox, oy, ow, oh, nx, ny, nw, nh);
+        wm_repaint_dock();
     }
-    wm_repaint_all();
 }
 /* ---- window drag: ghost 2px outline (default) or live full drag, switchable in Settings ---- */
 static void wm_drag(int slot, int cx, int cy) {
     Win *w = &wm_wins[slot];
     int offx = cx - w->x, offy = cy - w->y;
     int maxx = (int)fb_w - w->w; if (maxx < 0) maxx = 0;
-    int maxy = (int)fb_h - 106 - w->h; if (maxy < 40) maxy = 40;
+    int maxy = (int)fb_h - w->h - 4; if (maxy < 40) maxy = 40;
     int tx = w->x, ty = w->y;
     if (tx < 0) tx = 0; if (tx > maxx) tx = maxx;
-    if (ty < 40) ty = 40; if (ty > maxy) ty = maxy;
+    if (ty < 0) ty = 0; if (ty > maxy) ty = maxy;
     if (store_img.drag_full) {
-        /* full drag: window itself follows the mouse every frame */
+        /* full drag: window itself follows the mouse every frame (partial redraw of old+new rect) */
         mouse_hide(); ms_enabled = 1;
         for (;;) {
             input_poll();
             int nx = ms_x - offx, ny = ms_y - offy;
             if (nx < 0) nx = 0; if (nx > maxx) nx = maxx;
-            if (ny < 40) ny = 40; if (ny > maxy) ny = maxy;
+            if (ny < 0) ny = 0; if (ny > maxy) ny = maxy;
             if (nx != w->x || ny != w->y) {
+                int ox = w->x, oy = w->y;
                 w->x = nx; w->y = ny;
                 w->s_win_x = nx; w->s_win_y = ny;
-                wm_repaint_all();
+                wm_repaint_union(ox, oy, w->w, w->h, nx, ny, w->w, w->h);
             }
             if (!(ms_btn & 1)) break;
             __asm__ volatile("pause");
         }
         ms_click_x = -1;
-        wm_repaint_all();
-        if (w->used && w->alive && w->waiting) {
-            wm_resume(slot, EV_DRAG);     /* app redraws its canvas using the new win_x/win_y */
-            wm_repaint_all();
-        }
+        if (w->used && w->alive && w->waiting) wm_resume(slot, EV_DRAG);   /* app redraws its canvas using the new win_x/win_y */
+        if (w->used) wm_repaint_win(slot);
         return;
     }
     dr_w = w->w; dr_h = w->h; dr_x = tx; dr_y = ty;
@@ -608,7 +931,7 @@ static void wm_drag(int slot, int cx, int cy) {
         input_poll();
         int nx = ms_x - offx, ny = ms_y - offy;
         if (nx < 0) nx = 0; if (nx > maxx) nx = maxx;
-        if (ny < 40) ny = 40; if (ny > maxy) ny = maxy;
+        if (ny < 0) ny = 0; if (ny > maxy) ny = maxy;
         if (nx != dr_x || ny != dr_y) {
             mouse_hide(); dr_restore();
             dr_x = nx; dr_y = ny;
@@ -618,15 +941,13 @@ static void wm_drag(int slot, int cx, int cy) {
         __asm__ volatile("pause");
     }
     int fx = dr_x, fy = dr_y;
+    int ox = w->x, oy = w->y;
     mouse_hide(); dr_restore();
     w->x = fx; w->y = fy;
     w->s_win_x = fx; w->s_win_y = fy;
     ms_click_x = -1;
-    wm_repaint_all();
-    if (w->used && w->alive && w->waiting) {
-        wm_resume(slot, EV_DRAG);     /* app redraws its canvas using the new win_x/win_y */
-        wm_repaint_all();
-    }
+    if (w->used && w->alive && w->waiting) wm_resume(slot, EV_DRAG);   /* app redraws its canvas using the new win_x/win_y */
+    if (w->used) wm_repaint_union(ox, oy, w->w, w->h, fx, fy, w->w, w->h);
 }
 static int wm_win_at(int mx, int my) {
     for (int i = wm_nz - 1; i >= 0; i--) {
@@ -654,30 +975,22 @@ static void wm_tick(void) {
     if (s != wm_tick_sec) {
         wm_tick_sec = s;
         store_poll();                      /* persist files / accounts / theme / icon positions */
-        mouse_hide(); ms_enabled = 1; wm_draw_taskbar(); mouse_show();
         if (wm_focus >= 0) {
             Win *cw = &wm_wins[wm_focus];
             if (cw->used && cw->alive && (cw->app == APP_CLOCK || cw->app == APP_GAMES) && !cw->minimized && cw->waiting) {
                 wm_resume(wm_focus, EV_TICK);
-                if (wm_wins[wm_focus].used) {
-                    mouse_hide(); ms_enabled = 1;
-                    wm_blit(&wm_wins[wm_focus]);
-                    wm_draw_taskbar();
-                    mouse_show();
-                } else wm_repaint_all();
+                if (wm_wins[wm_focus].used) wm_repaint_win(wm_focus);
+                else wm_repaint_all();
             }
         }
         int ts = wm_find_app(APP_TERMINAL);
         if (ts >= 0 && wm_wins[ts].used && wm_wins[ts].waiting && !wm_wins[ts].minimized && wm_focus == ts) {
             Win *tw = &wm_wins[ts];
             if (tw->s_gt_active) {
-                mouse_hide();
                 wm_bind(tw);
                 gt_cursor_blink_toggle();
-                rt_clear(); gt_active = 0; ms_enabled = 1;
-                wm_blit(tw);
-                wm_draw_taskbar();
-                mouse_show();
+                rt_clear(); gt_active = 0;
+                wm_repaint_win(ts);
             }
         }
     }
@@ -688,14 +1001,11 @@ static void wm_tick(void) {
         int gs = wm_find_app(APP_GAMES);
         if (gs >= 0 && wm_focus == gs && wm_wins[gs].used && wm_wins[gs].alive && wm_wins[gs].waiting && !wm_wins[gs].minimized) {
             wm_resume(gs, EV_TICK);
-            if (wm_wins[gs].used) {
-                mouse_hide(); ms_enabled = 1;
-                wm_blit(&wm_wins[gs]);
-                wm_draw_taskbar();
-                mouse_show();
-            } else wm_repaint_all();
+            if (wm_wins[gs].used) wm_repaint_win(gs);
+            else wm_repaint_all();
         }
     }
+    dock_anim_tick();   /* dock slide-up intro / reflow / hover lift (dirty-rect only) */
 }
 /* wrapper so wm.h does not depend on blink state beyond gterm */
 static void gt_cursor_blink_toggle(void) {
@@ -704,43 +1014,33 @@ static void gt_cursor_blink_toggle(void) {
 }
 
 /* ---- composite desktop loop (multi-window) ---- */
+static int wm_icon_to_app(int hit) {
+    if (hit == 9) return APP_GAMES;
+    if (hit == 10) return APP_PAINT;
+    if (hit == 11) return APP_BROWSER;
+    return hit;
+}
 static void wm_open_icon(int hit) {
     if (hit < N_ICONS) {
-        if (hit == 0) wm_open(APP_TERMINAL, -1);
-        else if (hit == 1) wm_open(APP_FILES, -1);
-        else if (hit == 2) wm_open(APP_EDITOR, -1);
-        else if (hit == 3) wm_open(APP_CALC, -1);
-        else if (hit == 4) wm_open(APP_THEMES, -1);
-        else if (hit == 5) wm_open(APP_MONITOR, -1);
-        else if (hit == 6) wm_open(APP_CLOCK, -1);
-        else if (hit == 7) wm_open(APP_SYSTEM, -1);
-        else if (hit == 8) wm_open(APP_SETTINGS, -1);
-        else if (hit == 9) wm_open(APP_GAMES, -1);
-        else if (hit == 10) wm_open(APP_PAINT, -1);
-        else wm_open(APP_HELP, -1);
+        wm_open(wm_icon_to_app(hit), -1);
     } else {
         int fs[RAMFS_MAX]; int nfs = desk_fs_list(fs);
         int idx = hit - N_ICONS;
-        if (idx >= 0 && idx < nfs) wm_open(APP_FILES, fs[idx]);
+        if (idx >= 0 && idx < nfs) wm_open(ramfs_is_bmp(fs[idx]) ? APP_PAINT : APP_FILES, fs[idx]);
     }
 }
 static void wm_click(int mx, int my) {
     int H = (int)fb_h;
-    if (my < 36) {
-        if (mx >= desk_theme_x0 && mx <= desk_theme_x1) { set_theme((cur_theme + 1) % N_THEMES); wm_repaint_all(); }
-        else if (mx >= desk_wp_x0 && mx <= desk_wp_x1) { wp_cycle(1); wm_repaint_all(); }
-        return;
-    }
     if (my >= dock_y0 && my <= dock_y0 + DOCK_H) {
         for (int i = 0; i < dock_hn; i++) {
             if (mx >= dock_hx0[i] && mx < dock_hx1[i]) { wm_dock_activate(dock_hid[i]); return; }
         }
-        return;
+        /* translucent empty dock area: let clicks pass through to windows below */
     }
     int pcx = (int)fb_w / 2, pcy = H - 20;
     if ((mx - pcx) * (mx - pcx) + (my - pcy) * (my - pcy) <= 18 * 18) {
         store_sync();
-        outw(0x604, 0x2000); outw(0xB004, 0x2000);
+        power_off_system();
         for (;;) __asm__ volatile("cli; hlt");
     }
     int slot = wm_win_at(mx, my);
@@ -752,7 +1052,7 @@ static void wm_click(int mx, int my) {
         int rmode = (!close_hit && !max_hit) ? wm_resize_mode(w, mx, my) : 0;
         int drag_hit = (!close_hit && !max_hit && !rmode) && wm_drag_rect_hit(w, mx, my);
         int was_focus = (wm_focus == slot);
-        if (!was_focus) { wm_raise(slot); wm_repaint_all(); }
+        if (!was_focus) { wm_raise(slot); wm_repaint_win(slot); wm_repaint_dock(); }
         if (max_hit) { wm_toggle_max(slot); return; }
         if (rmode) { wm_resize(slot, mx, my, rmode); return; }
         if (drag_hit) {
@@ -769,11 +1069,15 @@ static void wm_click(int mx, int my) {
         }
         tb_slot = -1;
         ui_click_x = mx; ui_click_y = my;
+        int owx = w->x, owy = w->y, oww = w->w, owh = w->h;
         wm_resume(slot, EV_CLICK);
         if (wm_wins[slot].used) {
-            if (!was_focus || cur_theme != wm_last_theme) wm_repaint_all();
-            else { mouse_hide(); ms_enabled = 1; wm_blit(&wm_wins[slot]); wm_draw_taskbar(); mouse_show(); }
-        } else wm_repaint_all();
+            if (cur_theme != wm_last_theme) wm_repaint_all();
+            else wm_repaint_win(slot);
+        } else {
+            wm_repaint_union(owx, owy, oww, owh, owx, owy, oww, owh);
+            wm_repaint_dock();
+        }
         return;
     }
     /* desktop background */
@@ -785,7 +1089,7 @@ static void wm_click(int mx, int my) {
         wm_open_icon(hit);
         return;
     }
-    if (changed) wm_repaint_all();
+    if (changed) wm_repaint_dock();
 }
 
 /* ================= right-click context menu + modal text dialog ================= */
@@ -800,7 +1104,7 @@ static void wm_menu_layout(const char *title, const char **items, int n, int px,
     if (px + mw > (int)fb_w - 4) px = (int)fb_w - 4 - mw;
     if (py + mh > (int)fb_h - 64) py = (int)fb_h - 64 - mh;
     if (px < 4) px = 4;
-    if (py < 38) py = 38;
+    if (py < 0) py = 0;
     *ox = px; *oy = py; *omw = mw; *omh = mh; *otop = top;
 }
 static void wm_menu_paint(const char *title, const char **items, int n, int x, int y, int mw, int mh, int top, int hover) {
@@ -882,8 +1186,8 @@ static int wm_input_dialog(const char *title, const char *init, char *out, int c
                 int c = keyq_pop();
                 if (c == 27) { ev = -1; break; }
                 if (c == '\n' || c == '\r') { ev = 1; break; }
-                if (c == '\b') { if (n > 0) buf[--n] = 0; break; }
-                if (c >= 32 && c <= 126 && n < RAMFS_NAME - 1) { buf[n++] = (char)c; buf[n] = 0; break; }
+                if (c == '\b') { g_utf8_back(buf, &n); break; }
+                if (c >= 32 && c < 256 && c != 127 && n < RAMFS_NAME - 1) { buf[n++] = (char)c; buf[n] = 0; break; }
                 break;
             }
             if (ms_click_x >= 0) {
@@ -1000,19 +1304,20 @@ static void wm_context_menu(int mx, int my) {
         return;
     }
     if (hit >= 0) {
+        int aid = wm_icon_to_app(hit);
         const char *items[3];
-        items[0] = "打开"; items[1] = dock_is_pinned(hit) ? "取消固定" : "固定到任务栏"; items[2] = "刷新桌面";
+        items[0] = "打开"; items[1] = dock_is_pinned(aid) ? "取消固定" : "固定到任务栏"; items[2] = "刷新桌面";
         wm_repaint_all();
         int r = wm_ctx_run(icon_labels[hit], items, 3, mx, my);
         if (r == 0) wm_open_icon(hit);
-        else if (r == 1) { dock_toggle_pin(hit); store_poll(); wm_repaint_all(); }
+        else if (r == 1) { dock_toggle_pin(aid); store_poll(); wm_repaint_all(); }
         else wm_repaint_all();
         return;
     }
     /* desktop background */
-    const char *items[9] = { "新建文件夹", "新建文件", "刷新桌面", "切换主题", "切换壁纸", "打开终端", "系统设置", "显示桌面", "帮助" };
+    const char *items[9] = { "新建文件夹", "新建文件", "刷新桌面", "打开终端", "系统设置", "显示桌面", "帮助" };
     wm_repaint_all();
-    int r = wm_ctx_run("桌面", items, 9, mx, my);
+    int r = wm_ctx_run("桌面", items, 7, mx, my);
     if (r == 0 || r == 1) {
         char nn[RAMFS_NAME];
         const char *init = r == 0 ? "new_folder" : "new_file.txt";
@@ -1033,17 +1338,13 @@ static void wm_context_menu(int mx, int my) {
     } else if (r == 2) {
         wm_repaint_all();
     } else if (r == 3) {
-        set_theme((cur_theme + 1) % N_THEMES); wm_repaint_all();
-    } else if (r == 4) {
-        wp_cycle(1); wm_repaint_all();
-    } else if (r == 5) {
         wm_open(APP_TERMINAL, -1);
-    } else if (r == 6) {
+    } else if (r == 4) {
         wm_open(APP_SETTINGS, -1);
-    } else if (r == 7) {
+    } else if (r == 5) {
         for (int i = 0; i < WM_MAX; i++) if (wm_wins[i].used) wm_wins[i].minimized = 1;
         wm_focus = -1; wm_repaint_all();
-    } else if (r == 8) {
+    } else if (r == 6) {
         wm_open(APP_HELP, -1);
     } else {
         wm_repaint_all();

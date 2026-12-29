@@ -6,13 +6,14 @@
 static int ms_x = 512, ms_y = 384;       /* cursor hotspot (top-left of arrow) */
 static int ms_btn, ms_prev_btn;           /* bit0 left, bit1 right, bit2 middle */
 static int ms_click_x = -1, ms_click_y = -1, ms_click_btn; /* pending click */
+static int ms_wheel;                      /* accumulated wheel notches: >0 up, <0 down */
 static int ms_cursor_on;                  /* sprite currently painted on screen */
 static int ms_cursor_x, ms_cursor_y;      /* where the sprite was painted */
 static int ms_enabled;                    /* GUI active: allow painting cursor */
 static int wm_active;                     /* window-manager mode: apps run as coroutines */
 static int wm_yield_event(void);          /* defined in wm.h */
 static u32 ms_under[20][12];
-static int ms_pkt[3], ms_pkt_n = 0;
+static int ms_pkt[4], ms_pkt_n = 0, ms_pkt_sz = 3, ms_wheel_on = 0;
 
 #define MS_W 12
 #define MS_H 19
@@ -80,17 +81,43 @@ static void mouse_report(int nb, int dx, int dy) {
     if (pressed) { ms_click_x = ms_x; ms_click_y = ms_y; ms_click_btn = pressed; }
     guard = 0;
 }
+static void mouse_wheel_report(int dz) {
+    /* shared by PS/2 IntelliMouse and USB HID: dz > 0 = wheel up, dz < 0 = wheel down */
+    ms_wheel += dz;
+    if (ms_wheel > 32) ms_wheel = 32;
+    if (ms_wheel < -32) ms_wheel = -32;
+}
 static void mouse_byte(u8 b) {
     if (ms_pkt_n == 0 && !(b & 0x08)) return;          /* sync: bit3 must be 1 */
     ms_pkt[ms_pkt_n++] = b;
-    if (ms_pkt_n < 3) return;
+    if (ms_pkt_n < ms_pkt_sz) return;
     ms_pkt_n = 0;
     int flags = ms_pkt[0];
     int dx = (int)(signed char)ms_pkt[1];
     int dy = (int)(signed char)ms_pkt[2];
     if (flags & 0x40) dx -= 256; /* X overflow */
     if (flags & 0x80) dy -= 256;
+    int wz = 0;
+    if (ms_wheel_on && ms_pkt_sz == 4) wz = (int)(signed char)(ms_pkt[3] << 4) >> 4; /* signed 4-bit wheel */
     mouse_report(flags & 7, dx, -dy);  /* PS/2 dy positive = up, invert to screen-down */
+    if (wz) mouse_wheel_report(wz);
+}
+static int ps2_mouse_cmd(u8 c) {
+    kbd_wait_in(); outb(0x64, 0xD4);
+    kbd_wait_in(); outb(0x60, c);
+    if (!kbd_wait_out()) return -1;
+    return inb(0x60);
+}
+static int ps2_mouse_arg(u8 c) {
+    /* command arguments also go through the 0xD4 "next byte is for aux" prefix */
+    kbd_wait_in(); outb(0x64, 0xD4);
+    kbd_wait_in(); outb(0x60, c);
+    if (!kbd_wait_out()) return -1;
+    return inb(0x60);
+}
+static int ps2_mouse_read(void) {
+    if (!kbd_wait_out()) return -1;
+    return inb(0x60);
 }
 static void mouse_init(void) {
     /* enable aux (mouse) port and its IRQ/clock bits in controller command byte */
@@ -103,15 +130,22 @@ static void mouse_init(void) {
         kbd_wait_in(); outb(0x64, 0x60);
         kbd_wait_in(); outb(0x60, cb);
     }
-    /* mouse defaults (resets to standard 3-byte packets), then enable streaming */
-    for (int cmd = 0; cmd < 2; cmd++) {
-        kbd_wait_in(); outb(0x64, 0xD4);
-        kbd_wait_in(); outb(0x60, cmd == 0 ? 0xF6 : 0xF4);
-        kbd_wait_out(); inb(0x60); /* ACK 0xFA */
-    }
+    /* mouse defaults (resets to standard 3-byte packets), then enable streaming.
+     * Try the IntelliMouse sample-rate magic (200,100,80) + Get Device ID so wheel
+     * scrolling works; if the device stays 3-byte standard, fall back cleanly. */
+    (void)ps2_mouse_cmd(0xF6);
+    ms_wheel_on = 0; ms_pkt_sz = 3;
+    (void)ps2_mouse_cmd(0xF3); (void)ps2_mouse_arg(200);
+    (void)ps2_mouse_cmd(0xF3); (void)ps2_mouse_arg(100);
+    (void)ps2_mouse_cmd(0xF3); (void)ps2_mouse_arg(80);
+    (void)ps2_mouse_cmd(0xF2);
+    int dev_id = ps2_mouse_read();
+    if (dev_id == 3 || dev_id == 4) { ms_wheel_on = 1; ms_pkt_sz = 4; }
+    else { (void)ps2_mouse_cmd(0xF6); ms_wheel_on = 0; ms_pkt_sz = 3; }
+    (void)ps2_mouse_cmd(0xF4);
     /* drain any leftovers */
     for (int i = 0; i < 64 && (inb(0x64) & 1); i++) inb(0x60);
-    ms_pkt_n = 0; ms_btn = ms_prev_btn = 0;
+    ms_pkt_n = 0; ms_btn = ms_prev_btn = 0; ms_wheel = 0;
     ms_x = (int)fb_w / 2; ms_y = (int)fb_h / 2;
 }
 /* clickable close regions of the top-most window (set by ui_window / terminal app) */

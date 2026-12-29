@@ -533,7 +533,7 @@ static void nano_edit_key(int c) {
         }
         return;
     }
-    if (c >= 32 && c <= 126) { nano_insert_ch((char)c); return; }
+    if (c >= 32 && c < 256 && c != 127) { nano_insert_ch((char)c); return; }
 }
 
 static void nano_prompt_key(int c, int which) {
@@ -555,7 +555,7 @@ static void nano_prompt_key(int c, int which) {
     if (c == K_RIGHT) { if (nano_pcur < nano_plen) nano_pcur++; return; }
     if (c == K_HOME) { nano_pcur = 0; return; }
     if (c == K_END) { nano_pcur = nano_plen; return; }
-    if (c >= 32 && c <= 126) { nano_prompt_ins((char)c); return; }
+    if (c >= 32 && c < 256 && c != 127) { nano_prompt_ins((char)c); return; }
 }
 
 static void nano_confirm_key(int c) {

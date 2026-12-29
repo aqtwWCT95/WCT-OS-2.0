@@ -42,7 +42,7 @@ static u32 store_csum(const StoreImg *s) {
     return h;
 }
 /* store_poll/store_sync are defined in desktop.h once ramfs/accounts/theme are all visible */
-static void store_poll(void);
-static void store_sync(void);
+static int store_poll(void);
+static int store_sync(void);
 
 #endif

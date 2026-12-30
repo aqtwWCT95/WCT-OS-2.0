@@ -159,7 +159,8 @@ static const CmdDesc cmd_table[] = {
     { "rand",     "[max]",            "random number from 0..max-1" },
     { "mpy",      "[file] | -c <code>", "embedded MicroPython REPL / run a .py script" },
     { "ring3",    "[ticks]",         "run 2 CPL3 user processes preemptively (isolated CR3)" },
-    { "linux",    "[applet...]",      "run Linux program (native Linux ABI layer)" },
+    { "linux",    "[applet...] | gui", "run Linux program (native Linux ABI layer)" },
+    { "lxgui",    "[file.elf]",      "run Linux fbdev+evdev GUI app (built-in GUI demo)" },
     { "native",   "",                 "enter the full-screen native text terminal" },
     { "lxrun",    "[applet...]",      "run Linux ELF64 binary (native ABI layer)" },
     { "desk",     "",                 "return to the graphical desktop" },
@@ -561,6 +562,24 @@ static u64 next_rand(void) {
 
 static void mpy_cmd(const char *raw);
 static char cmd_raw[260];
+static void lxgui_cmd(int nt, char **tok, int argi) {
+    char *argv[16]; int argc = 0;
+    argv[argc++] = "lxgui";
+    if (argi < nt) {
+        int fi = ramfs_resolve(cwd, tok[argi]);
+        if (fi > 0 && !ramfs[fi].is_dir && ramfs[fi].size > 64) {
+            argv[0] = ramfs[fi].name;
+            for (int i = argi + 1; i < nt && argc < 15; i++) argv[argc++] = tok[i];
+            int rc = lx_run_program_ex(argv, argc, (u64)ramfs[fi].data, (u64)ramfs[fi].size, 1);
+            if (rc) kprintf("lxgui: %s exited with code %d\r\n", ramfs[fi].name, rc);
+        } else kprintf("lxgui: %s: not found (copy a static Linux ELF64 GUI app to desktop first)\r\n", tok[argi]);
+        return;
+    }
+    if (!lx_gui_mod_start || !lx_gui_mod_size) { kputs("lxgui: built-in Linux GUI module not loaded (use the updated USB image)\r\n"); return; }
+    int rc = lx_run_program_ex(argv, argc, lx_gui_mod_start, lx_gui_mod_size, 1);
+    if (rc) kprintf("lxgui: exited with code %d\r\n", rc);
+}
+
 static void run_command(int n) {
     (void)n;
     char *tok[16]; int nt = 0;
@@ -1018,13 +1037,18 @@ static void run_command(int n) {
         int sw = r3_demo(ticks);
         kprintf("ring3: 完成，抢占切换 %d 次（串口日志 [ring3] 可查看 CR3/pid 切换）\r\n", sw);
     }
+    else if (!strcmp_k(c, "lxgui")) { lxgui_cmd(nt, tok, 1); }
     else if (!strcmp_k(c, "linux") || !strcmp_k(c, "lxrun") || !strcmp_k(c, "lx")) {
+        if (nt >= 2 && (!strcmp_k(tok[1], "gui") || !strcmp_k(tok[1], "--gui"))) { lxgui_cmd(nt, tok, 2); return; }
         if (nt < 2) {
             kputs("WCT OS Linux compatibility layer (native Linux x86-64 ABI)\r\n");
             kputs("  usage : linux <applet> [args...]     e.g. linux echo hello\r\n");
+            kputs("  gui   : linux gui | lxgui [file.elf]  Linux fbdev+evdev GUI app (built-in demo)\r\n");
             kputs("  alias : lxrun <applet> [args...]\r\n");
             if (lx_mod_start && lx_mod_size) kprintf("  module: busybox ELF64 loaded, %llu bytes\r\n", lx_mod_size);
             else kputs("  module: (none loaded)\r\n");
+            if (lx_gui_mod_start && lx_gui_mod_size) kprintf("  lxgui : Linux GUI module loaded, %llu bytes\r\n", lx_gui_mod_size);
+            else kputs("  lxgui : (none loaded)\r\n");
             return;
         }
         int start = 1;

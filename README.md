@@ -178,7 +178,7 @@ WCT OS 2.0 同时提供 GUI 终端（`terminal_gui.h`）、全屏原生终端（
 - 窗口缩放时重排行列并保留已有内容；
 - 支持中英文输入法（`Ctrl+Space` 切换）。
 
-### 命令列表（66 条）
+### 命令列表（67 条）
 
 ```text
 help clear echo banner ver neofetch about date time uptime hw mem cpu font
@@ -186,7 +186,7 @@ ls cd pwd cat write new touch cp rm mkdir edit nano run
 theme calc history log ps pid kill pkg app api apps
 whoami id users passwd rename lock logout sudo su uname gui desk exit
 beep sleep rand ping ifconfig dhcp dns http wget
-mpy ring3 linux native lxrun reboot poweroff
+mpy ring3 linux lxgui native lxrun reboot poweroff
 ```
 
 常用示例：
@@ -349,7 +349,13 @@ WCT App Script v1 是声明式绘图指令 + 轻量整数 VM：`clear/text/headi
 ### Linux ABI 兼容层（实验）
 
 - `lxabi.h`：ELF64 加载器 + SYSCALL 分发，`linux`/`lxrun` 命令可尝试运行随 ESP 打包的 busybox 静态程序与内置 applet。
-- 该层为实验性兼容层，并非完整 Linux 用户态；部分程序收尾阶段仍可能崩溃。
+- **Linux GUI 兼容层（fbdev + evdev）**：
+  - 内核提供 Linux 兼容的 `/dev/fb0`（`mmap` 线性 XRGB8888 帧缓冲、`FBIOGET_VSCREENINFO`/`FBIOGET_FSCREENINFO`）与 `/dev/input/event0`（键盘）、`/dev/input/event1`（鼠标，`REL_X/Y`、`BTN_LEFT/RIGHT/MIDDLE`、滚轮、`EV_SYN`），标准 `struct input_event` 与 `O_NONBLOCK` 语义。
+  - 内置静态 Linux ELF64 GUI 演示/运行时：终端执行 `lxgui`（或 `linux gui`）即可进入 Ubuntu 风格窗口界面，包含 About / Paint / Motion 页面，可鼠标点击按钮、拖动窗口、选择调色板与笔刷、拖动画线、查看 60 FPS 局部刷新动画，`ESC` 或 Dock 的 `X` 退出回 WCT 桌面。
+  - 支持从 FAT32/桌面加载外部静态 ELF64 GUI 程序：`lxgui app.elf`（限 RAMFS 可读、≤512 KiB）。应用通过自定义 ioctl `0x40105701`（`WCTFB_FLUSH_RECT`，参数 `int[4]={x,y,w,h}`）只刷新脏矩形，降低整屏拷贝抖动。
+  - 键盘 `1/2/3/Tab/C/ESC` 与鼠标均可操作；鼠标事件按 `EV_SYN` 聚合后交给应用，绘制线条平滑。
+  - **边界**：目前仅支持静态链接的 Linux ELF64（ET_EXEC），无动态链接器/glibc/Ubuntu rootfs/X11/Wayland，因此不能直接运行 Ubuntu 动态链接的 GTK/GNOME 程序；后续可补动态加载器与图形库栈。
+- 该层为实验性兼容层，并非完整 Linux 用户态；部分 busybox 程序收尾阶段仍可能崩溃。
 - Windows PE 软件兼容层尚未实现。
 
 ## 源码结构
@@ -457,7 +463,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-usb.ps1 -SizeMB 128 
 - **HTTPS/TLS 未实现**；浏览器与 `http`/`wget` 仅支持 HTTP。
 - 浏览器不支持 JavaScript、完整 flex/grid/position、伪类/属性选择器、图片解码与音视频。
 - 桌面 GUI 应用运行在 ring0 协同式协程中；Ring3 抢占式调度目前用于独立用户进程子系统。
-- Linux ABI 兼容层为实验状态，部分程序收尾可能崩溃；Windows PE 兼容层未实现。
+- Linux ABI 兼容层为实验状态，部分 busybox 程序收尾可能崩溃；已支持静态 ELF64 的 fbdev+evdev GUI 程序（内核内置 `lxgui` 演示），但不支持 Ubuntu 动态链接 GTK/X11 程序；Windows PE 兼容层未实现。
 - 无 NVMe 驱动；USB 大容量存储基于 xHCI 根端口，未完整支持 USB Hub 级联存储设备。
 - FAT32 用户空间受镜像容量与 RAMFS 缓存限制（最多 24 项、单文件 512 KiB）。
 - 开源协议为 **AGPLv3**，修改与分发需遵守 AGPLv3 条款。

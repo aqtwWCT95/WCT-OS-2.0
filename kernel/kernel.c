@@ -662,6 +662,7 @@ static int ui_get_event(void) {
 
 /* ---------- multiboot2 info ---------- */
 u64 lx_mod_start = 0, lx_mod_end = 0, lx_mod_size = 0;
+u64 lx_gui_mod_start = 0, lx_gui_mod_end = 0, lx_gui_mod_size = 0; /* second module: Linux GUI app/demo */
 static u32 mb_info_addr;
 static int mb_has_info;
 static const char *mb_bootloader = "unknown";
@@ -776,6 +777,7 @@ void kernel_main(u64 magic, u64 info) {
                 else if (type == 3) {
                     u32 ms = *(u32 *)(p + off + 8), me = *(u32 *)(p + off + 12);
                     if (!lx_mod_start) { lx_mod_start = ms; lx_mod_end = me; lx_mod_size = (u64)me - ms; }
+                    else if (!lx_gui_mod_start) { lx_gui_mod_start = ms; lx_gui_mod_end = me; lx_gui_mod_size = (u64)me - ms; }
                 } else if (type == 4) {
                     mb_mem_total_kb = 1024ULL + *(u32 *)(p + off + 12);
                 }

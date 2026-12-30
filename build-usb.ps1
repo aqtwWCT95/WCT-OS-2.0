@@ -45,9 +45,13 @@ if (-not $py) {
 }
 if (-not $py) { throw 'Python not found. Set WCT_PYTHON.' }
 
-# 4) package GRUB standalone with embedded multi-resolution kernels + busybox + font
+# 4) package GRUB standalone with embedded multi-resolution kernels + busybox + Linux GUI demo + font
 $busybox = Join-Path $root 'linux\esp\compat\bin\busybox'
 if (-not (Test-Path $busybox)) { throw "busybox module missing: $busybox" }
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'linux\build-lxgui.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'lxgui build failed' }
+$lxgui = Join-Path $root 'linux\esp\compat\bin\lxgui'
+if (-not (Test-Path $lxgui)) { throw "lxgui module missing: $lxgui" }
 $videoDir = Join-Path $root 'build_kernel\video'
 & $py (Join-Path $root 'tools\mkvideo.py') (Join-Path $root 'dist\WCT-OS-kernel.elf') $videoDir
 if ($LASTEXITCODE -ne 0) { throw 'mkvideo.py failed' }
@@ -56,6 +60,7 @@ $grubArgs = @('-O','x86_64-efi','-d',$grubModDir,'-o',$outEfi,
     '--modules=part_gpt part_msdos fat normal multiboot2 search search_fs_file configfile all_video gfxterm font',
     'boot/grub/grub.cfg=boot_k/grub.cfg',
     ('boot/busybox=' + $busybox),
+    ('boot/lxgui=' + $lxgui),
     'boot/grub/fonts/unicode.pf2=boot_k/grub_font.pf2')
 foreach ($m in @('720','768','900','1080','1440','1024')) {
     $grubArgs += ('boot/WCT-' + $m + '.elf=' + (Join-Path $videoDir ('WCT-OS-kernel-' + $m + '.elf')))

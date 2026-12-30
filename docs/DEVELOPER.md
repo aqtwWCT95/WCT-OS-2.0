@@ -59,7 +59,7 @@ UEFI 固件
 | `ime.h`、`pinyin.h` | 中英文输入法状态机、拼音音节表与候选字库 |
 | `power.h` | ACPI RSDP→FADT→DSDT `_S5_` 解析、软关机与重启 |
 | `ring3.h`、`uprog.S` | Ring3 用户进程、独立 CR3、抢占调度与系统调用 |
-| `lxabi.h` | Linux x86-64 ELF64 加载与 SYSCALL 兼容层（实验） |
+| `lxabi.h` | Linux x86-64 ELF64 加载与 SYSCALL 兼容层（实验）；含 fbdev/evdev Linux GUI ABI（`/dev/fb0`、`/dev/input/event*`） |
 | `mp/` | MicroPython 移植配置、Makefile 与端口胶水 `mp_port.inc` |
 | `linker-pe.ld` | MinGW PE 链接脚本，之后由 `tools/pe2elf.py` 转 ELF64 |
 
@@ -296,6 +296,7 @@ goto draw
    - `boot_k/grub.cfg`（启动菜单，读取 `/WCTRES.CFG`）；
    - `boot_k/grub_font.pf2`（GRUB 中文字体）；
    - `linux/esp/compat/bin/busybox`；
+   - `linux/esp/compat/bin/lxgui`（`linux\build-lxgui.ps1` 构建的静态 Linux ELF64 GUI 演示）；
    - 六个 `WCT-720/768/900/1080/1440/1024.elf`；
    - 模块：`part_gpt part_msdos fat normal multiboot2 search search_fs_file configfile all_video gfxterm font`；
 4. 写入 `boot_k/esp/WCTRES.CFG`：`set wct_default=0`（720p）；
@@ -379,7 +380,7 @@ python tools\mousetest.py text:http://10.0.2.2:8000/ key:ret
 
 - WiFi/RTL8192FU 及 WPA/WPA2 未实现；HTTPS/TLS 未实现（`app` 应用商店因此使用纯 HTTP 镜像/网关回退，并支持切换任意 HTTP 源）。
 - 浏览器不支持 JavaScript、完整 CSS 布局、图片与音视频。
-- 桌面 GUI 应用运行于 ring0 协同协程，尚未迁入 Ring3 抢占式用户态；Linux ABI 兼容层仅实验性支持静态 ELF；Windows PE 兼容层未实现。
+- 桌面 GUI 应用运行于 ring0 协同协程，尚未迁入 Ring3 抢占式用户态；Linux ABI 兼容层支持静态 ELF64 与 fbdev+evdev GUI（内置 `lxgui`），不支持 Ubuntu 动态链接 GTK/X11 程序；Windows PE 兼容层未实现。
 - 无 NVMe 驱动；USB 存储未完整支持 Hub 级联；UEFI only。
 - 后续可扩展方向：USB WiFi 固件与 802.11 管理、TLS、更多浏览器 CSS、AHCI/USB 热插拔、Ring3 GUI、持久化文件系统扩容。
 

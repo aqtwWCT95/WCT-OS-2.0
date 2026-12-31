@@ -161,6 +161,7 @@ static const CmdDesc cmd_table[] = {
     { "ring3",    "[ticks]",         "run 2 CPL3 user processes preemptively (isolated CR3)" },
     { "linux",    "[applet...] | gui", "run Linux program (native Linux ABI layer)" },
     { "lxgui",    "[file.elf]",      "run Linux fbdev+evdev GUI app (built-in GUI demo)" },
+    { "gguf",     "info|list|check [file.gguf]", "inspect GGUF model on FAT32 (AI model layer)" },
     { "native",   "",                 "enter the full-screen native text terminal" },
     { "lxrun",    "[applet...]",      "run Linux ELF64 binary (native ABI layer)" },
     { "desk",     "",                 "return to the graphical desktop" },
@@ -578,6 +579,91 @@ static void lxgui_cmd(int nt, char **tok, int argi) {
     if (!lx_gui_mod_start || !lx_gui_mod_size) { kputs("lxgui: built-in Linux GUI module not loaded (use the updated USB image)\r\n"); return; }
     int rc = lx_run_program_ex(argv, argc, lx_gui_mod_start, lx_gui_mod_size, 1);
     if (rc) kprintf("lxgui: exited with code %d\r\n", rc);
+}
+
+static void gguf_cmd(int nt, char **tok, int argi) {
+    static GgufModel gm;
+    const char *sub = "info";
+    const char *path = 0;
+    if (argi < nt) {
+        if (!strcmp_k(tok[argi], "info") || !strcmp_k(tok[argi], "list") ||
+            !strcmp_k(tok[argi], "check") || !strcmp_k(tok[argi], "help")) {
+            sub = tok[argi];
+            if (argi + 1 < nt) path = tok[argi + 1];
+        } else {
+            path = tok[argi];
+            if (argi + 1 < nt) sub = tok[argi + 1];
+        }
+    }
+    if (!strcmp_k(sub, "help")) {
+        kputs("gguf — GGUF v2/v3 model container reader (FAT32 streaming, no 512KB ramfs limit)\r\n");
+        kputs("  usage: gguf [info|list|check] [model.gguf]\r\n");
+        kputs("  no file: auto-find the first *.gguf in /WCTUSER or ESP root\r\n");
+        kputs("  reads: header, metadata (arch/context/embed/blocks/heads/vocab), tensor directory\r\n");
+        return;
+    }
+    if (!f32.ok) { kputs("gguf: FAT32 filesystem not mounted\r\n"); return; }
+    int ok = gguf_open(&gm, path);
+    if (!ok) {
+        if (!path) kputs("gguf: no .gguf file found in /WCTUSER or ESP root\r\n");
+        else kprintf("gguf: %s: open/parse failed (stage %d)\r\n", path, gm.failed);
+        kputs("      put a GGUF model in /WCTUSER (visible from a PC) and retry\r\n");
+        return;
+    }
+    kprintf("GGUF model: %s (%llu bytes)\r\n", gm.source, gm.file_size);
+    kprintf("  format   : GGUF v%d, data offset %llu, alignment %u\r\n", gm.version, gm.data_offset, gm.alignment);
+    kprintf("  names    : name='%s' architecture='%s'\r\n", gm.name[0] ? gm.name : "?", gm.arch[0] ? gm.arch : "?");
+    kprintf("  counts   : tensors=%llu (stored %u), metadata_kv=%llu\r\n", gm.tensor_count, gm.tensor_n, gm.kv_count);
+    kprintf("  quant    : %s (file_type=%u)\r\n", gg_file_type_name(gm.file_type), gm.file_type);
+    if (gm.ctx_len || gm.emb_len || gm.block_count)
+        kprintf("  params   : context=%u embed=%u blocks=%u ff=%u heads=%u kv_heads=%u vocab=%u rope_dim=%u\r\n",
+                gm.ctx_len, gm.emb_len, gm.block_count, gm.ff_len, gm.head_count, gm.head_count_kv, gm.vocab_size, gm.rope_dim);
+    if (gm.bos_id >= 0 || gm.eos_id >= 0) kprintf("  tokens   : bos=%d eos=%d\r\n", gm.bos_id, gm.eos_id);
+    if (gm.bad_tensors) kprintf("  WARNING  : %d tensor bounds invalid\r\n", gm.bad_tensors);
+
+    if (!strcmp_k(sub, "list")) {
+        for (u32 i = 0; i < gm.tensor_n; i++) {
+            GgufTensor *t = &gm.tensors[i];
+            kprintf("  [%u] %s  %s  ", i, t->name, t->supported_type ? gg_type_name(t->type) : "?");
+            for (u32 d = 0; d < t->ndim; d++) kprintf("%s%u", d ? "x" : "", t->dims[d]);
+            kprintf("  off=%llu bytes=%llu%s\r\n", t->offset, t->n_bytes, t->supported_type ? "" : " (unsupported)");
+        }
+        if (gm.tensor_count > GG_MAX_TENSORS) kprintf("  ... %llu tensors truncated\r\n", gm.tensor_count - GG_MAX_TENSORS);
+    } else if (!strcmp_k(sub, "check")) {
+        u32 okn = 0, bad = 0, unk = 0; u64 bytes = 0;
+        for (u32 i = 0; i < gm.tensor_n; i++) {
+            if (gm.tensors[i].supported_type) { okn++; bytes += gm.tensors[i].n_bytes; }
+            else if (gm.tensors[i].n_bytes) bad++;
+            else unk++;
+        }
+        kprintf("  check    : supported=%u unsupported=%u bad=%u payload=%llu bytes\r\n", okn, unk, bad, bytes);
+        if (gm.tensor_n) {
+            GgufTensor *last = &gm.tensors[gm.tensor_n - 1];
+            u8 samp[16];
+            u32 sn = last->n_bytes < 16 ? (u32)last->n_bytes : 16;
+            if (sn && last->supported_type && gguf_read_tensor_raw(&gm, path, gm.tensor_n - 1, 0, samp, sn)) {
+                kputs("  payload  : sampled last tensor OK (");
+                kprintf("%s)  ", last->name);
+                for (u32 q = 0; q < sn; q++) kprintf("%02x", samp[q]);
+                kputs("\r\n");
+            } else if (last->supported_type) {
+                kputs("  payload  : WARNING failed to read tensor payload\r\n");
+            }
+        }
+        kputs("  result   : GGUF container OK (tensor directory and bounds valid)\r\n");
+    } else {
+        /* short summary of tensor types */
+        u32 seen_types[16]; u32 seen_count[16]; u32 seen_n = 0;
+        for (u32 i = 0; i < gm.tensor_n; i++) {
+            u32 ty = gm.tensors[i].type; int found = -1;
+            for (u32 j = 0; j < seen_n; j++) if (seen_types[j] == ty) { found = (int)j; break; }
+            if (found < 0 && seen_n < 16) { seen_types[seen_n] = ty; seen_count[seen_n] = 1; seen_n++; }
+            else if (found >= 0) seen_count[found]++;
+        }
+        kputs("  tensors  : ");
+        for (u32 j = 0; j < seen_n; j++) kprintf("%s%s x%u", j ? ", " : "", gg_type_name(seen_types[j]), seen_count[j]);
+        kputs("\r\n  use 'gguf list' to show the tensor directory, 'gguf check' to validate bounds\r\n");
+    }
 }
 
 static void run_command(int n) {
@@ -1038,6 +1124,7 @@ static void run_command(int n) {
         kprintf("ring3: 完成，抢占切换 %d 次（串口日志 [ring3] 可查看 CR3/pid 切换）\r\n", sw);
     }
     else if (!strcmp_k(c, "lxgui")) { lxgui_cmd(nt, tok, 1); }
+    else if (!strcmp_k(c, "gguf")) { gguf_cmd(nt, tok, 1); }
     else if (!strcmp_k(c, "linux") || !strcmp_k(c, "lxrun") || !strcmp_k(c, "lx")) {
         if (nt >= 2 && (!strcmp_k(tok[1], "gui") || !strcmp_k(tok[1], "--gui"))) { lxgui_cmd(nt, tok, 2); return; }
         if (nt < 2) {

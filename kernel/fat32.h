@@ -55,9 +55,11 @@ static u32 f32_next(u32 c) {
     if (c < 2 || c >= f32.total_clus + 2) return 0;
     u64 lba = f32.fat_lba + (u64)c * 4 / 512;
     u32 off = (c * 4) % 512;
-    u8 b[512];
-    if (!f32_rdsec(lba, b)) return 0;
-    u32 v = *(u32 *)(b + off) & 0x0FFFFFFFu;
+    if (f32_fat_sec_lba != lba) {
+        if (!f32_rdsec(lba, f32_fat_sec)) return 0;
+        f32_fat_sec_lba = lba;
+    }
+    u32 v = *(u32 *)(f32_fat_sec + off) & 0x0FFFFFFFu;
     if (v >= 0x0FFFFFF8u || v < 2 || v >= f32.total_clus + 2) return 0;
     return v;
 }

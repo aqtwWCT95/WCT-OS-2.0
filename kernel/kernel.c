@@ -262,6 +262,7 @@ int memcmp(const void *a, const void *b, unsigned long long n) { const u8 *x = a
 #include "disk.h"      /* AHCI / legacy IDE / xHCI sector IO + GPT partition scan */
 #include "ramfs.h"
 #include "fat32.h"     /* real FAT32 filesystem: /WCTUSER holds all user files */
+#include "gguf.h"      /* GGUF v2/v3 model container reader + tensor directory (AI storage layer) */
 #include "store.h"     /* persistent snapshot: ramfs files, accounts, theme, wall paper, icon layout */
 #include "gfx.h"
 #include "gterm.h"

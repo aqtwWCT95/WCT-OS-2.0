@@ -60,6 +60,7 @@ UEFI 固件
 | `power.h` | ACPI RSDP→FADT→DSDT `_S5_` 解析、软关机与重启 |
 | `ring3.h`、`uprog.S` | Ring3 用户进程、独立 CR3、抢占调度与系统调用 |
 | `lxabi.h` | Linux x86-64 ELF64 加载与 SYSCALL 兼容层（实验）；含 fbdev/evdev Linux GUI ABI（`/dev/fb0`、`/dev/input/event*`） |
+| `gguf.h` | GGUF v2/v3 模型容器解析：FAT32 集群链流式读取、元数据 KV、张量目录、量化类型表与原始张量读取 |
 | `mp/` | MicroPython 移植配置、Makefile 与端口胶水 `mp_port.inc` |
 | `linker-pe.ld` | MinGW PE 链接脚本，之后由 `tools/pe2elf.py` 转 ELF64 |
 

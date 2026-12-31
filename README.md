@@ -178,7 +178,7 @@ WCT OS 2.0 同时提供 GUI 终端（`terminal_gui.h`）、全屏原生终端（
 - 窗口缩放时重排行列并保留已有内容；
 - 支持中英文输入法（`Ctrl+Space` 切换）。
 
-### 命令列表（67 条）
+### 命令列表（68 条）
 
 ```text
 help clear echo banner ver neofetch about date time uptime hw mem cpu font
@@ -186,7 +186,7 @@ ls cd pwd cat write new touch cp rm mkdir edit nano run
 theme calc history log ps pid kill pkg app api apps
 whoami id users passwd rename lock logout sudo su uname gui desk exit
 beep sleep rand ping ifconfig dhcp dns http wget
-mpy ring3 linux lxgui native lxrun reboot poweroff
+mpy ring3 linux lxgui native lxrun gguf reboot poweroff
 ```
 
 常用示例：
@@ -358,6 +358,16 @@ WCT App Script v1 是声明式绘图指令 + 轻量整数 VM：`clear/text/headi
 - 该层为实验性兼容层，并非完整 Linux 用户态；部分 busybox 程序收尾阶段仍可能崩溃。
 - Windows PE 软件兼容层尚未实现。
 
+### 内嵌 AI：GGUF 模型兼容层
+
+- `kernel/gguf.h`：GGUF v2/v3 容器解析与张量目录层，支持从 FAT32 直接流式读取（绕过 RAMFS 单文件 512 KiB 限制），可直接读取 `/WCTUSER` 或 ESP 根目录中的大型 `.gguf` 文件。
+- 终端命令：
+  - `gguf info [model.gguf]`：显示模型名称、架构、上下文长度、嵌入维度、层数、头数、词表、量化类型及张量统计；不填文件名时自动查找 `/WCTUSER` 或 ESP 根目录第一个 `*.gguf`。
+  - `gguf list [model.gguf]`：列出全部张量名称、维度、GGML 类型、偏移与字节数。
+  - `gguf check [model.gguf]`：校验张量边界并采样读取张量数据，验证 FAT32 集群链流式读取正常。
+- 量化类型表覆盖 F32/F16/BF16、Q4_0/Q4_1/Q5_0/Q5_1/Q8_0/Q8_1、Q2_K/Q3_K/Q4_K/Q5_K/Q6_K/Q8_K 及常见 IQ 系列；提供 `gguf_read_tensor_raw` 按需读取张量原始字节。
+- 当前状态：**GGUF 容器/元数据/张量目录/数据读取层已完成**；分词器与 Transformer 推理内核将在拿到具体模型文件后按模型架构接入。
+
 ## 源码结构
 
 ```text
@@ -464,6 +474,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-usb.ps1 -SizeMB 128 
 - 浏览器不支持 JavaScript、完整 flex/grid/position、伪类/属性选择器、图片解码与音视频。
 - 桌面 GUI 应用运行在 ring0 协同式协程中；Ring3 抢占式调度目前用于独立用户进程子系统。
 - Linux ABI 兼容层为实验状态，部分 busybox 程序收尾可能崩溃；已支持静态 ELF64 的 fbdev+evdev GUI 程序（内核内置 `lxgui` 演示），但不支持 Ubuntu 动态链接 GTK/X11 程序；Windows PE 兼容层未实现。
+- 内嵌 AI 目前完成了 GGUF 容器与张量读取基础层，尚未接入分词器/推理内核；需提供目标 GGUF 模型后完成推理适配。
 - 无 NVMe 驱动；USB 大容量存储基于 xHCI 根端口，未完整支持 USB Hub 级联存储设备。
 - FAT32 用户空间受镜像容量与 RAMFS 缓存限制（最多 24 项、单文件 512 KiB）。
 - 开源协议为 **AGPLv3**，修改与分发需遵守 AGPLv3 条款。
